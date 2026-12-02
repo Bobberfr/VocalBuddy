@@ -12,14 +12,16 @@ public:
     void resized() override;
 
 private:
-    void timerCallback() override { repaint(); }
+    void timerCallback() override;
 
     void makeFace();
-    void drawHammerGuy (juce::Graphics&, juce::Rectangle<float>, float v, double t);
-    void drawPixelGuy  (juce::Graphics&, juce::Rectangle<float>, float v);
-    void drawSpeaker   (juce::Graphics&, juce::Rectangle<float>, float v, double t);
-    void drawSparkles  (juce::Graphics&, juce::Rectangle<float>, float v, double t);
-    void drawBars      (juce::Graphics&, juce::Rectangle<float>, float v);
+    void drawWobbleNote (juce::Graphics&, juce::Rectangle<float>, float v, double t);
+    void drawSpeedBall  (juce::Graphics&, juce::Rectangle<float>, float v);
+    void drawHammerGuy  (juce::Graphics&, juce::Rectangle<float>, float v, double t);
+    void drawPixelGuy   (juce::Graphics&, juce::Rectangle<float>, float v);
+    void drawSpeaker    (juce::Graphics&, juce::Rectangle<float>, float v, double t);
+    void drawSparkles   (juce::Graphics&, juce::Rectangle<float>, float v, double t);
+    void drawBars       (juce::Graphics&, juce::Rectangle<float>, float v);
 
     struct Knob
     {
@@ -28,10 +30,17 @@ private:
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
     };
 
+    static constexpr int kNum = 7;
+
     VocalBuddyProcessor& proc;
-    Knob knobs[5];
-    juce::Rectangle<int> stage[5];
+    Knob knobs[kNum];
+    juce::Rectangle<int> stage[kNum];
     juce::Image faceImage;
+    double speedPhase = 0.0;
+
+    juce::ComboBox keyBox, scaleBox;
+    juce::Label keyLabel, scaleLabel;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> keyAtt, scaleAtt;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalBuddyEditor)
 };

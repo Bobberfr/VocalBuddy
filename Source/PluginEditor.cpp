@@ -1,16 +1,18 @@
 #include "PluginEditor.h"
 #include <cmath>
 
-static const char* kIds[5]   = { "compress", "distort", "bass", "treble", "output" };
-static const char* kNames[5] = { "COMPRESS", "DISTORT", "BASS", "TREBLE", "OUTPUT" };
-static const juce::uint32 kColours[5] = { 0xffff9f43, 0xffb06cff, 0xff4fc3f7, 0xffffd54f, 0xff66e08a };
+// order: TUNE, SPEED, COMPRESS, DISTORT, BASS, TREBLE, OUTPUT
+static const char* kIds[7]   = { "tune", "speed", "compress", "distort", "bass", "treble", "output" };
+static const char* kNames[7] = { "TUNE", "SPEED", "COMPRESS", "DISTORT", "BASS", "TREBLE", "OUTPUT" };
+static const juce::uint32 kColours[7] = { 0xffff6fb5, 0xff26c6da, 0xffff9f43, 0xffb06cff,
+                                          0xff4fc3f7, 0xffffd54f, 0xff66e08a };
 
 VocalBuddyEditor::VocalBuddyEditor (VocalBuddyProcessor& p)
     : AudioProcessorEditor (&p), proc (p)
 {
     makeFace();
 
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < kNum; ++i)
     {
         auto& k = knobs[i];
 
@@ -33,17 +35,54 @@ VocalBuddyEditor::VocalBuddyEditor (VocalBuddyProcessor& p)
             proc.apvts, kIds[i], k.slider);
     }
 
-    setSize (740, 380);
+    keyLabel.setText ("KEY", juce::dontSendNotification);
+    scaleLabel.setText ("SCALE", juce::dontSendNotification);
+    for (auto* l : { &keyLabel, &scaleLabel })
+    {
+        l->setColour (juce::Label::textColourId, juce::Colour (kColours[0]));
+        addAndMakeVisible (l);
+    }
+
+    for (auto* box : { &keyBox, &scaleBox })
+    {
+        box->setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xff1e1e2c));
+        box->setColour (juce::ComboBox::textColourId, juce::Colours::white);
+        box->setColour (juce::ComboBox::outlineColourId, juce::Colour (0xff2b2b3d));
+        box->setColour (juce::ComboBox::arrowColourId, juce::Colour (kColours[0]));
+        addAndMakeVisible (box);
+    }
+
+    keyBox.addItemList (proc.apvts.getParameter ("key")->getAllValueStrings(), 1);
+    scaleBox.addItemList (proc.apvts.getParameter ("scale")->getAllValueStrings(), 1);
+
+    keyAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
+        proc.apvts, "key", keyBox);
+    scaleAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
+        proc.apvts, "scale", scaleBox);
+
+    setSize (980, 400);
     startTimerHz (30);
+}
+
+void VocalBuddyEditor::timerCallback()
+{
+    const double v = knobs[1].slider.getValue() / 100.0;
+    speedPhase += juce::MathConstants<double>::twoPi * (0.3 + 3.5 * v) / 30.0;
+    repaint();
 }
 
 void VocalBuddyEditor::resized()
 {
-    auto area = getLocalBounds().reduced (14);
-    area.removeFromTop (40);
-    const int w = area.getWidth() / 5;
+    keyLabel.setBounds (14, 10, 36, 22);
+    keyBox.setBounds (50, 8, 64, 26);
+    scaleLabel.setBounds (128, 10, 52, 22);
+    scaleBox.setBounds (182, 8, 130, 26);
 
-    for (int i = 0; i < 5; ++i)
+    auto area = getLocalBounds().reduced (14);
+    area.removeFromTop (44);
+    const int w = area.getWidth() / kNum;
+
+    for (int i = 0; i < kNum; ++i)
     {
         auto col = area.removeFromLeft (w).reduced (6);
         stage[i] = col.removeFromTop (150);
@@ -62,7 +101,7 @@ void VocalBuddyEditor::paint (juce::Graphics& g)
 
     const double t = juce::Time::getMillisecondCounterHiRes() * 0.001;
 
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < kNum; ++i)
     {
         auto b = stage[i].toFloat();
         g.setColour (juce::Colour (0xff1e1e2c));
@@ -72,16 +111,71 @@ void VocalBuddyEditor::paint (juce::Graphics& g)
 
         switch (i)
         {
-            case 0: drawHammerGuy (g, b, v, t); break;
-            case 1: drawPixelGuy  (g, b, v);    break;
-            case 2: drawSpeaker   (g, b, v, t); break;
-            case 3: drawSparkles  (g, b, v, t); break;
-            default: drawBars     (g, b, v);    break;
+            case 0: drawWobbleNote (g, b, v, t); break;
+            case 1: drawSpeedBall  (g, b, v);    break;
+            case 2: drawHammerGuy  (g, b, v, t); break;
+            case 3: drawPixelGuy   (g, b, v);    break;
+            case 4: drawSpeaker    (g, b, v, t); break;
+            case 5: drawSparkles   (g, b, v, t); break;
+            default: drawBars      (g, b, v);    break;
         }
     }
 }
 
 // ---------------- characters ----------------
+
+// TUNE: a note rolls along a wobbly line. The more tune, the straighter the line.
+void VocalBuddyEditor::drawWobbleNote (juce::Graphics& g, juce::Rectangle<float> b, float v, double t)
+{
+    const float left = b.getX() + 14.0f;
+    const float right = b.getRight() - 14.0f;
+    const float y0 = b.getCentreY();
+    const float amp = (1.0f - v) * 18.0f;
+    const float tt = (float) t;
+
+    g.setColour (juce::Colour (0xff2b2b3d));
+    for (int k = -1; k <= 1; ++k)
+        g.drawLine (left, y0 + (float) k * 22.0f, right, y0 + (float) k * 22.0f, 1.0f);
+
+    juce::Path p;
+    bool first = true;
+    for (float x = left; x <= right; x += 3.0f)
+    {
+        const float y = y0 + amp * std::sin ((x - left) * 0.09f + tt * 5.0f);
+        if (first) { p.startNewSubPath (x, y); first = false; }
+        else       { p.lineTo (x, y); }
+    }
+    g.setColour (juce::Colour (kColours[0]).withAlpha (0.5f));
+    g.strokePath (p, juce::PathStrokeType (2.5f));
+
+    const float frac = (float) std::fmod (t * 0.4, 1.0);
+    const float bx = left + frac * (right - left);
+    const float by = y0 + amp * std::sin ((bx - left) * 0.09f + tt * 5.0f);
+    g.setColour (juce::Colour (kColours[0]));
+    g.fillEllipse (bx - 7.0f, by - 7.0f, 14.0f, 14.0f);
+}
+
+// SPEED: a ball bounces side to side faster as you turn it up.
+void VocalBuddyEditor::drawSpeedBall (juce::Graphics& g, juce::Rectangle<float> b, float v)
+{
+    const float left = b.getX() + 20.0f;
+    const float right = b.getRight() - 20.0f;
+    const float y0 = b.getCentreY();
+
+    g.setColour (juce::Colour (0xff2b2b3d));
+    g.drawLine (left, y0, right, y0, 3.0f);
+
+    for (int k = 3; k >= 0; --k)
+    {
+        const double ph = speedPhase - (double) k * 0.25 * (0.3 + 2.0 * (double) v);
+        const float p = 0.5f + 0.5f * (float) std::sin (ph);
+        const float bx = left + p * (right - left);
+        const float size = k == 0 ? 16.0f : 12.0f;
+
+        g.setColour (juce::Colour (kColours[1]).withAlpha (k == 0 ? 1.0f : 0.4f / (float) k));
+        g.fillEllipse (bx - size / 2.0f, y0 - size / 2.0f, size, size);
+    }
+}
 
 void VocalBuddyEditor::drawHammerGuy (juce::Graphics& g, juce::Rectangle<float> b, float v, double t)
 {
@@ -91,7 +185,7 @@ void VocalBuddyEditor::drawHammerGuy (juce::Graphics& g, juce::Rectangle<float> 
     const float w = 50.0f * (1.0f + 0.6f * v);    // and wider
 
     juce::Rectangle<float> body (cx - w / 2.0f, ground - h, w, h);
-    g.setColour (juce::Colour (kColours[0]));
+    g.setColour (juce::Colour (kColours[2]));
     g.fillRoundedRectangle (body, 12.0f);
 
     // eyes: dots at first, X eyes when really squashed
@@ -140,7 +234,7 @@ void VocalBuddyEditor::makeFace()
     faceImage = juce::Image (juce::Image::ARGB, 64, 64, true);
     juce::Graphics gi (faceImage);
 
-    gi.setColour (juce::Colour (kColours[1]));
+    gi.setColour (juce::Colour (kColours[3]));
     gi.fillRoundedRectangle (6.0f, 6.0f, 52.0f, 52.0f, 10.0f);
 
     gi.setColour (juce::Colours::white);
@@ -193,7 +287,7 @@ void VocalBuddyEditor::drawSpeaker (juce::Graphics& g, juce::Rectangle<float> b,
     const float pulse = 1.0f + 0.12f * v * (float) std::sin (t * 14.0);
     const float r = (12.0f + 22.0f * v) * pulse;
 
-    g.setColour (juce::Colour (kColours[2]));
+    g.setColour (juce::Colour (kColours[4]));
     g.fillEllipse (juce::Rectangle<float> (2 * r, 2 * r).withCentre (c));
     g.setColour (juce::Colour (0xff15151f));
     g.fillEllipse (juce::Rectangle<float> (r * 0.7f, r * 0.7f).withCentre (c));
@@ -201,7 +295,7 @@ void VocalBuddyEditor::drawSpeaker (juce::Graphics& g, juce::Rectangle<float> b,
 
 void VocalBuddyEditor::drawSparkles (juce::Graphics& g, juce::Rectangle<float> b, float v, double t)
 {
-    g.setColour (juce::Colour (kColours[3]).withAlpha (0.35f));
+    g.setColour (juce::Colour (kColours[5]).withAlpha (0.35f));
     {
         juce::Path p;
         p.addStar (b.getCentre(), 4, 4.0f, 14.0f);
@@ -209,8 +303,8 @@ void VocalBuddyEditor::drawSparkles (juce::Graphics& g, juce::Rectangle<float> b
     }
 
     const int count = (int) std::round (v * 8.0f);
-    const int w = (int) b.getWidth() - 40;
-    const int h = (int) b.getHeight() - 40;
+    const int w = juce::jmax (1, (int) b.getWidth() - 40);
+    const int h = juce::jmax (1, (int) b.getHeight() - 40);
 
     for (int k = 0; k < count; ++k)
     {
@@ -220,7 +314,7 @@ void VocalBuddyEditor::drawSparkles (juce::Graphics& g, juce::Rectangle<float> b
 
         juce::Path p;
         p.addStar ({ x, y }, 4, r * 0.3f, r);
-        g.setColour (juce::Colour (kColours[3]));
+        g.setColour (juce::Colour (kColours[5]));
         g.fillPath (p);
     }
 }
@@ -236,7 +330,7 @@ void VocalBuddyEditor::drawBars (juce::Graphics& g, juce::Rectangle<float> b, fl
     {
         const float h = 20.0f + 18.0f * (float) k;
         const bool lit = v * 5.0f > (float) k + 0.2f;
-        g.setColour (lit ? juce::Colour (kColours[4]) : juce::Colour (0xff2b2b3d));
+        g.setColour (lit ? juce::Colour (kColours[6]) : juce::Colour (0xff2b2b3d));
         g.fillRoundedRectangle (x0 + (float) k * (barW + gapW), ground - h, barW, h, 4.0f);
     }
 }

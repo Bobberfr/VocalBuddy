@@ -1,5 +1,6 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <vector>
 
 class VocalBuddyProcessor : public juce::AudioProcessor
 {
@@ -36,6 +37,33 @@ public:
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
+    // ---- autotune ----
+    void runAutoTune (juce::AudioBuffer<float>& buffer, float tune, float speed, int key, int scaleIdx);
+    void detectPitch (long long idx, int key, int scaleIdx, float amount);
+    void fireGrain (long long idx, int chs);
+
+    static constexpr int kBuf = 16384;
+    static constexpr int kMask = kBuf - 1;
+    static constexpr int kDet = 4096;
+    static constexpr int kDetMask = kDet - 1;
+
+    std::vector<float> inBuf[2], outAcc[2];
+    std::vector<float> detBuf, yinX, yinD, yinC;
+
+    long long sampleCounter = 0;
+    long long lastC = 0;
+    double nextGrain = 0.0;
+    int hopCounter = 0;
+    int latency = 1323;
+    bool voiced = false;
+    bool grainActive = false;
+    bool hasLattice = false;
+    float curPeriod = 200.0f;
+    float targetShift = 0.0f;
+    float shiftSemis = 0.0f;
+    float voicedMix = 0.0f;
+
+    // ---- EQ / compressor / distortion / output ----
     juce::IIRFilter lowShelf[2], highShelf[2];
     juce::SmoothedValue<float> distSmooth, outSmooth;
     float env = 0.0f;
