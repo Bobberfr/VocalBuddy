@@ -4,12 +4,15 @@
 #include <algorithm>
 
 // Which notes are allowed in each scale (relative to the chosen key)
-static const bool kScale[5][12] = {
+static const bool kScale[8][12] = {
     { 1,1,1,1,1,1,1,1,1,1,1,1 },   // Chromatic
     { 1,0,1,0,1,1,0,1,0,1,0,1 },   // Major
     { 1,0,1,1,0,1,0,1,1,0,1,0 },   // Minor
     { 1,0,1,0,1,0,0,1,0,1,0,0 },   // Major Pentatonic
-    { 1,0,0,1,0,1,0,1,0,0,1,0 }    // Minor Pentatonic
+    { 1,0,0,1,0,1,0,1,0,0,1,0 },   // Minor Pentatonic
+    { 1,0,0,1,0,1,1,1,0,0,1,0 },   // Blues
+    { 1,0,1,1,0,1,0,1,1,0,0,1 },   // Harmonic Minor
+    { 1,0,1,1,0,1,0,1,0,1,1,0 }    // Dorian
 };
 
 VocalBuddyProcessor::VocalBuddyProcessor()
@@ -31,13 +34,18 @@ juce::AudioProcessorValueTreeState::ParameterLayout VocalBuddyProcessor::createL
             ParameterID { id, 1 }, name, NormalisableRange<float> (0.0f, 100.0f, 1.0f), def));
     };
 
-    add ("tune",     "Tune",     0.0f);    // 0 = off, 100 = fully snapped to notes
-    add ("speed",    "Speed",   40.0f);    // 0 = slow and natural, 100 = instant and robotic
-    add ("compress", "Compress", 30.0f);
-    add ("distort",  "Distort",   0.0f);
-    add ("bass",     "Bass",     50.0f);   // 50 = flat
-    add ("treble",   "Treble",   50.0f);   // 50 = flat
-    add ("output",   "Output",   50.0f);   // 50 = 0 dB
+    add ("tune",     "Tune",       0.0f);   // 0 = off, 60 = fully snapped, 100 = hard robotic
+    add ("speed",    "Speed",     40.0f);   // 0 = slow and natural, 100 = instant
+    add ("compress", "Compress",  30.0f);
+    add ("distort",  "Distort",    0.0f);
+    add ("crush",    "Crush",      0.0f);   // how much of the bitcrushed sound is blended in
+    add ("bits",     "Bit Depth", 40.0f);   // 0 = clean 16 bit, 100 = 2 bit
+    add ("rate",     "Sample Rate", 40.0f); // 0 = full rate, 100 = very low rate
+    add ("bass",     "Bass",      50.0f);   // 50 = flat
+    add ("treble",   "Treble",    50.0f);   // 50 = flat
+    add ("reverb",   "Reverb",     0.0f);
+    add ("mix",      "Dry/Wet",  100.0f);   // 0 = original voice, 100 = all effects
+    add ("output",   "Output",    50.0f);   // 50 = 0 dB
 
     layout.add (std::make_unique<AudioParameterChoice> (
         ParameterID { "key", 1 }, "Key",
@@ -45,15 +53,19 @@ juce::AudioProcessorValueTreeState::ParameterLayout VocalBuddyProcessor::createL
 
     layout.add (std::make_unique<AudioParameterChoice> (
         ParameterID { "scale", 1 }, "Scale",
-        StringArray { "Chromatic", "Major", "Minor", "Major Pent", "Minor Pent" }, 0));
+        StringArray { "Chromatic", "Major", "Minor", "Major Pent", "Minor Pent",
+                      "Blues", "Harm Minor", "Dorian" }, 0));
 
     return layout;
 }
 
-void VocalBuddyProcessor::prepareToPlay (double sr, int)
+void VocalBuddyProcessor::prepareToPlay (double sr, int samplesPerBlock)
 {
     sampleRate = sr;
     env = 0.0f;
+    unvoicedHops = 0;
+    reverb.setSampleRate (sr);
+    reverb.reset();
 
     for (int c = 0; c < 2; ++c)
     {
@@ -61,12 +73,16 @@ void VocalBuddyProcessor::prepareToPlay (double sr, int)
         highShelf[c].reset();
         inBuf[c].assign ((size_t) kBuf, 0.0f);
         outAcc[c].assign ((size_t) kBuf, 0.0f);
+        crushHeld[c] = 0.0f;
+        crushCount[c] = 0.0f;
     }
 
     detBuf.assign ((size_t) kDet, 0.0f);
     yinX.assign ((size_t) kDet, 0.0f);
     yinD.assign ((size_t) kDet, 0.0f);
     yinC.assign ((size_t) kDet, 0.0f);
+
+    dryBuffer.setSize (2, juce::jmax (samplesPerBlock, 512));
 
     sampleCounter = 0;
     lastC = 0;
@@ -75,6 +91,8 @@ void VocalBuddyProcessor::prepareToPlay (double sr, int)
     voiced = false;
     grainActive = false;
     hasLattice = false;
+    histCount = 0;
+    hasNote = false;
     curPeriod = (float) (sr / 200.0);
     targetShift = 0.0f;
     shiftSemis = 0.0f;
@@ -86,8 +104,10 @@ void VocalBuddyProcessor::prepareToPlay (double sr, int)
     setLatencySamples (latency);
 
     distSmooth.reset (sr, 0.03);
+    mixSmooth.reset (sr, 0.03);
     outSmooth.reset (sr, 0.03);
     distSmooth.setCurrentAndTargetValue (apvts.getRawParameterValue ("distort")->load() / 100.0f);
+    mixSmooth.setCurrentAndTargetValue (apvts.getRawParameterValue ("mix")->load() / 100.0f);
     outSmooth.setCurrentAndTargetValue (juce::Decibels::decibelsToGain ((apvts.getRawParameterValue ("output")->load() - 50.0f) / 50.0f * 12.0f));
 }
 
@@ -101,10 +121,21 @@ bool VocalBuddyProcessor::isBusesLayoutSupported (const BusesLayout& layouts) co
 
 // ======================= AUTOTUNE =======================
 
-// Finds the pitch of the voice (YIN method) and works out how far to
-// move it so it lands on the nearest allowed note.
+// Finds the pitch of the voice (YIN method), cleans it up with a median filter,
+// picks the nearest allowed note (with a little stickiness so it doesn't flip
+// between two notes), and works out how far to move the voice.
 void VocalBuddyProcessor::detectPitch (long long idx, int key, int scaleIdx, float amount)
 {
+    // If detection briefly fails, keep the last note for a few steps instead of dropping out
+    auto markUnvoiced = [this]()
+    {
+        if (++unvoicedHops >= 3)
+        {
+            voiced = false;
+            hasNote = false;
+        }
+    };
+
     const int W = 1024;
     const int tauMax = juce::jmin ((int) (sampleRate / 90.0), kDet - W - 2);
     const int tauMin = juce::jmax (2, (int) (sampleRate / 1000.0));
@@ -121,7 +152,7 @@ void VocalBuddyProcessor::detectPitch (long long idx, int key, int scaleIdx, flo
 
     if (energy / (float) W < 1.0e-5f)
     {
-        voiced = false;
+        markUnvoiced();
         return;
     }
 
@@ -160,7 +191,7 @@ void VocalBuddyProcessor::detectPitch (long long idx, int key, int scaleIdx, flo
 
     if (best < 0)
     {
-        voiced = false;
+        markUnvoiced();
         return;
     }
 
@@ -176,23 +207,52 @@ void VocalBuddyProcessor::detectPitch (long long idx, int key, int scaleIdx, flo
     const float freq = (float) sampleRate / tauF;
     if (freq < 80.0f || freq > 1000.0f)
     {
-        voiced = false;
+        markUnvoiced();
         return;
     }
 
     const bool wasVoiced = voiced;
     voiced = true;
+    unvoicedHops = 0;
     curPeriod = wasVoiced ? 0.7f * curPeriod + 0.3f * tauF : tauF;
 
-    const float midi = 69.0f + 12.0f * std::log2 (freq / 440.0f);
-    const int base = (int) std::round (midi);
+    if (! wasVoiced)
+    {
+        histCount = 0;
+        hasNote = false;
+    }
 
+    // median of the last 5 pitch readings: throws away one-off octave glitches
+    const float midiRaw = 69.0f + 12.0f * std::log2 (freq / 440.0f);
+    if (histCount < 5)
+    {
+        midiHist[histCount++] = midiRaw;
+    }
+    else
+    {
+        for (int i = 0; i < 4; ++i)
+            midiHist[i] = midiHist[i + 1];
+        midiHist[4] = midiRaw;
+    }
+
+    float tmp[5];
+    for (int i = 0; i < histCount; ++i)
+        tmp[i] = midiHist[i];
+    std::sort (tmp, tmp + histCount);
+    const float midi = tmp[histCount / 2];
+
+    auto allowed = [key, scaleIdx] (int note)
+    {
+        return kScale[scaleIdx][(((note - key) % 12) + 12) % 12];
+    };
+
+    const int base = (int) std::round (midi);
     float bestNote = (float) base;
     float bestDist = 1.0e9f;
+
     for (int cand = base - 6; cand <= base + 6; ++cand)
     {
-        const int pc = (((cand - key) % 12) + 12) % 12;
-        if (! kScale[scaleIdx][pc])
+        if (! allowed (cand))
             continue;
 
         const float dist = std::abs ((float) cand - midi);
@@ -202,6 +262,13 @@ void VocalBuddyProcessor::detectPitch (long long idx, int key, int scaleIdx, flo
             bestNote = (float) cand;
         }
     }
+
+    // stickiness: stay on the current note unless the new one is clearly closer
+    if (hasNote && allowed ((int) heldNote) && std::abs (midi - heldNote) <= bestDist + 0.3f)
+        bestNote = heldNote;
+
+    heldNote = bestNote;
+    hasNote = true;
 
     targetShift = juce::jlimit (-12.0f, 12.0f, amount * (bestNote - midi));
 
@@ -257,17 +324,26 @@ void VocalBuddyProcessor::runAutoTune (juce::AudioBuffer<float>& buffer, float t
 {
     const int num = buffer.getNumSamples();
     const int chs = juce::jmin (buffer.getNumChannels(), 2);
-    const float amount = tune / 100.0f;
-    const bool active = amount > 0.001f;
+    const bool active = tune > 0.1f;
 
-    // retune speed: slow (0.25 s) to instant (2 ms)
-    const float tau = 0.25f * std::pow (0.002f / 0.25f, speed / 100.0f);
+    // 0-60 on the knob: pull toward the note, fully snapped by 60.
+    // 60-100: the snap also gets faster and harder (robotic, stair-stepped).
+    const float amount = juce::jlimit (0.0f, 1.0f, tune / 60.0f);
+    const float hard   = juce::jlimit (0.0f, 1.0f, (tune - 60.0f) / 40.0f);
+    const float effSpeed = speed + (100.0f - speed) * hard;
+
+    // retune speed: slow (0.25 s) to instant (2 ms, down to 0.5 ms at full hard)
+    const float tau = 0.25f * std::pow (0.002f / 0.25f, effSpeed / 100.0f) * (1.0f - 0.75f * hard);
     const float shiftCoef = 1.0f - std::exp (-1.0f / (tau * (float) sampleRate));
     const float mixCoef   = 1.0f - std::exp (-1.0f / (0.008f * (float) sampleRate));
 
     float* ptr[2] { nullptr, nullptr };
+    float* dryPtr[2] { nullptr, nullptr };
     for (int c = 0; c < chs; ++c)
+    {
         ptr[c] = buffer.getWritePointer (c);
+        dryPtr[c] = dryBuffer.getWritePointer (c);
+    }
 
     for (int i = 0; i < num; ++i)
     {
@@ -293,6 +369,8 @@ void VocalBuddyProcessor::runAutoTune (juce::AudioBuffer<float>& buffer, float t
         else
         {
             voiced = false;
+            hasNote = false;
+            unvoicedHops = 0;
         }
 
         shiftSemis += shiftCoef * (targetShift - shiftSemis);
@@ -323,6 +401,7 @@ void VocalBuddyProcessor::runAutoTune (juce::AudioBuffer<float>& buffer, float t
             const float wet = outAcc[c][pos];
             outAcc[c][pos] = 0.0f;
             const float dry = inBuf[c][(size_t) ((idx - latency) & kMask)];
+            dryPtr[c][i] = dry;                         // saved for the Dry/Wet knob
             ptr[c][i] = dry + voicedMix * (wet - dry);
         }
 
@@ -343,16 +422,23 @@ void VocalBuddyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
 
     const float comp   = get ("compress") / 100.0f;
     const float dist   = get ("distort") / 100.0f;
+    const float crush  = get ("crush") / 100.0f;
+    const float bits01 = get ("bits") / 100.0f;
+    const float rate01 = get ("rate") / 100.0f;
+    const float mix01  = get ("mix") / 100.0f;
     const float bassDb = (get ("bass")   - 50.0f) / 50.0f * 12.0f;
     const float trebDb = (get ("treble") - 50.0f) / 50.0f * 12.0f;
     const float outDb  = (get ("output") - 50.0f) / 50.0f * 12.0f;
 
+    dryBuffer.setSize (2, n, false, false, true);
+
     // ---- Autotune goes first ----
     runAutoTune (buffer, get ("tune"), get ("speed"),
                  juce::jlimit (0, 11, (int) get ("key")),
-                 juce::jlimit (0, 4, (int) get ("scale")));
+                 juce::jlimit (0, 7, (int) get ("scale")));
 
     distSmooth.setTargetValue (dist);
+    mixSmooth.setTargetValue (mix01);
     outSmooth.setTargetValue (juce::Decibels::decibelsToGain (outDb));
 
     // ---- EQ (bass shelf at 150 Hz, treble shelf at 6 kHz) ----
@@ -374,6 +460,11 @@ void VocalBuddyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     const float atk = 1.0f - std::exp (-1.0f / (0.005f * (float) sampleRate));
     const float rel = 1.0f - std::exp (-1.0f / (0.120f * (float) sampleRate));
 
+    // ---- Bitcrusher settings ----
+    const bool  crushOn = crush > 0.001f;
+    const float factor  = 1.0f + 40.0f * rate01 * rate01;             // 1x to 41x downsampling
+    const float levels  = std::pow (2.0f, (16.0f - 14.0f * bits01) - 1.0f);   // 16 bit down to 2 bit
+
     float* data[2] { nullptr, nullptr };
     for (int c = 0; c < channels; ++c)
         data[c] = buffer.getWritePointer (c);
@@ -392,19 +483,98 @@ void VocalBuddyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         const float gainDb  = over > 0.0f ? -over * (1.0f - 1.0f / ratio) : 0.0f;
         const float g       = juce::Decibels::decibelsToGain (gainDb + makeupDb);
 
-        // distortion + output
+        // distortion
         const float d     = distSmooth.getNextValue();
-        const float o     = outSmooth.getNextValue();
         const float drive = juce::Decibels::decibelsToGain (d * 24.0f);
 
         for (int c = 0; c < channels; ++c)
         {
             float x = data[c][i] * g;
+
             if (d > 0.001f)
                 x = x * (1.0f - d) + std::tanh (x * drive) * d * 0.7f;
-            data[c][i] = x * o;
+
+            // bitcrusher: hold samples (lower rate) and round them (fewer bits)
+            if (crushOn)
+            {
+                crushCount[c] += 1.0f;
+                if (crushCount[c] >= factor)
+                {
+                    crushCount[c] -= factor;
+                    crushHeld[c] = x;
+                }
+
+                const float held = juce::jlimit (-1.0f, 1.0f, crushHeld[c]);
+                const float crushed = std::round (held * levels) / levels;
+                x = x * (1.0f - crush) + crushed * crush;
+            }
+
+            data[c][i] = x;
         }
     }
+
+    // ---- Reverb ----
+    const float rev = get ("reverb") / 100.0f;
+    if (rev > 0.001f && channels > 0)
+    {
+        juce::Reverb::Parameters rp;
+        rp.roomSize   = 0.3f + 0.6f * rev;
+        rp.damping    = 0.5f;
+        rp.wetLevel   = rev * 0.35f;
+        rp.dryLevel   = 1.0f - rev * 0.15f;
+        rp.width      = 1.0f;
+        rp.freezeMode = 0.0f;
+        reverb.setParameters (rp);
+
+        if (channels == 2)
+            reverb.processStereo (buffer.getWritePointer (0), buffer.getWritePointer (1), n);
+        else
+            reverb.processMono (buffer.getWritePointer (0), n);
+    }
+
+    // ---- Dry/Wet and Output ----
+    for (int i = 0; i < n; ++i)
+    {
+        const float m = mixSmooth.getNextValue();
+        const float o = outSmooth.getNextValue();
+
+        for (int c = 0; c < channels; ++c)
+        {
+            const float wet = data[c][i];
+            const float dry = dryBuffer.getSample (c, i);
+            data[c][i] = (dry * (1.0f - m) + wet * m) * o;
+        }
+    }
+}
+
+juce::StringArray VocalBuddyProcessor::getPresetNames()
+{
+    return { "Clean Vocal", "Natural Pop", "Hard Tune", "Heavy Tune",
+             "Rap", "Lo-Fi", "Dreamy", "Monster" };
+}
+
+void VocalBuddyProcessor::applyPreset (int index)
+{
+    // order: tune, speed, compress, distort, crush, bits, rate, bass, treble, reverb, mix, output
+    static const float kPresets[8][12] = {
+        {   0.0f,  40.0f, 40.0f,  0.0f,  0.0f, 40.0f, 40.0f, 50.0f, 58.0f, 10.0f, 100.0f, 50.0f },  // Clean Vocal
+        {  50.0f,  40.0f, 45.0f,  0.0f,  0.0f, 40.0f, 40.0f, 50.0f, 60.0f, 15.0f, 100.0f, 50.0f },  // Natural Pop
+        {  75.0f, 100.0f, 50.0f, 10.0f,  0.0f, 40.0f, 40.0f, 50.0f, 55.0f, 15.0f, 100.0f, 50.0f },  // Hard Tune
+        { 100.0f, 100.0f, 55.0f, 20.0f,  0.0f, 40.0f, 40.0f, 55.0f, 62.0f, 20.0f, 100.0f, 50.0f },  // Heavy Tune
+        {   0.0f,  40.0f, 60.0f,  5.0f,  0.0f, 40.0f, 40.0f, 58.0f, 58.0f,  8.0f, 100.0f, 50.0f },  // Rap
+        {  30.0f,  50.0f, 40.0f, 45.0f, 35.0f, 45.0f, 45.0f, 40.0f, 35.0f, 20.0f, 100.0f, 50.0f },  // Lo-Fi
+        {  40.0f,  30.0f, 35.0f,  0.0f,  0.0f, 40.0f, 40.0f, 45.0f, 65.0f, 60.0f, 100.0f, 50.0f },  // Dreamy
+        { 100.0f, 100.0f, 70.0f, 50.0f, 60.0f, 70.0f, 50.0f, 60.0f, 45.0f, 25.0f, 100.0f, 50.0f }   // Monster
+    };
+    static const char* kIdList[12] = { "tune", "speed", "compress", "distort", "crush", "bits",
+                                       "rate", "bass", "treble", "reverb", "mix", "output" };
+
+    if (index < 0 || index >= 8)
+        return;
+
+    for (int i = 0; i < 12; ++i)
+        if (auto* p = apvts.getParameter (kIdList[i]))
+            p->setValueNotifyingHost (p->convertTo0to1 (kPresets[index][i]));
 }
 
 juce::AudioProcessorEditor* VocalBuddyProcessor::createEditor()

@@ -34,6 +34,10 @@ public:
     // Public so the editor can attach its knobs to the parameters
     juce::AudioProcessorValueTreeState apvts;
 
+    // One-click presets
+    static juce::StringArray getPresetNames();
+    void applyPreset (int index);
+
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
@@ -62,12 +66,25 @@ private:
     float targetShift = 0.0f;
     float shiftSemis = 0.0f;
     float voicedMix = 0.0f;
+    int unvoicedHops = 0;
 
-    // ---- EQ / compressor / distortion / output ----
+    // pitch history (median filter) and note stickiness
+    float midiHist[5] { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+    int histCount = 0;
+    float heldNote = 60.0f;
+    bool hasNote = false;
+
+    // the untouched (but delay-matched) input, used for the dry/wet knob
+    juce::AudioBuffer<float> dryBuffer;
+
+    // ---- EQ / compressor / distortion / crush / reverb / output ----
     juce::IIRFilter lowShelf[2], highShelf[2];
-    juce::SmoothedValue<float> distSmooth, outSmooth;
+    juce::SmoothedValue<float> distSmooth, mixSmooth, outSmooth;
+    float crushHeld[2] { 0.0f, 0.0f };
+    float crushCount[2] { 0.0f, 0.0f };
     float env = 0.0f;
     double sampleRate = 44100.0;
+    juce::Reverb reverb;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalBuddyProcessor)
 };
