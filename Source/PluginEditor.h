@@ -41,6 +41,20 @@ public:
     }
 };
 
+// Pose values that control how Miku is drawn each frame
+struct MikuPose
+{
+    float sx = 1.0f, sy = 1.0f;   // squish (compress / crush)
+    float scale = 1.0f;           // size (pitch: high = small, deep = big)
+    float sway = 0.0f;            // twin-tail swing (speed)
+    float mouth = 0.0f;           // mouth open amount (output)
+    float lock = 0.0f;            // 0 = wandering eyes, 1 = locked robot eyes (tune)
+    float wander = 0.0f;
+    float blush = 0.0f;
+    float shake = 0.0f;           // horizontal jitter (distort)
+    bool  xEyes = false;          // squished too far
+};
+
 class VocalBuddyEditor : public juce::AudioProcessorEditor,
                          private juce::Timer
 {
@@ -52,13 +66,11 @@ public:
     void resized() override;
 
 private:
-    void timerCallback() override;
+    void timerCallback() override { ++frameCount; repaint(); }
 
-    float val (int i) const { return (float) (knobs[i].slider.getValue() / 100.0); }
-
-    void renderMonster (juce::Graphics& g, double t, float squish);
-    void paintMonster  (juce::Graphics& g, double t, float squish, float goo);
-    void drawGoo       (juce::Graphics& g, float goo);
+    float norm (int i) const;
+    void renderMiku (juce::Graphics& g, double t, const MikuPose& p);
+    void drawGoo (juce::Graphics& g, float goo);
 
     struct Knob
     {
@@ -67,14 +79,15 @@ private:
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
     };
 
-    static constexpr int kNum = 12;
+    static constexpr int kNum = 16;
 
-    PurpleLook lnf;   // declared first so it is destroyed last
+    PurpleLook lnf;
+    juce::TooltipWindow tip { this, 400 };
 
     VocalBuddyProcessor& proc;
     Knob knobs[kNum];
     juce::Rectangle<int> stage, panelL, panelR;
-    juce::Image monsterImg;
+    juce::Image miku;
     int frameCount = 0;
 
     juce::ComboBox keyBox, scaleBox, presetBox;

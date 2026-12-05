@@ -31,17 +31,15 @@ public:
     void getStateInformation (juce::MemoryBlock& destData) override;
     void setStateInformation (const void* data, int sizeInBytes) override;
 
-    // Public so the editor can attach its knobs to the parameters
     juce::AudioProcessorValueTreeState apvts;
 
-    // One-click presets
     static juce::StringArray getPresetNames();
     void applyPreset (int index);
 
 private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
-    // ---- autotune ----
+    // autotune and pitch
     void runAutoTune (juce::AudioBuffer<float>& buffer, float tune, float speed, int key, int scaleIdx);
     void detectPitch (long long idx, int key, int scaleIdx, float amount);
     void fireGrain (long long idx, int chs);
@@ -67,23 +65,27 @@ private:
     float shiftSemis = 0.0f;
     float voicedMix = 0.0f;
     int unvoicedHops = 0;
+    float pitchOffset = 0.0f;
 
-    // pitch history (median filter) and note stickiness
     float midiHist[5] { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
     int histCount = 0;
     float heldNote = 60.0f;
     bool hasNote = false;
 
-    // the untouched (but delay-matched) input, used for the dry/wet knob
     juce::AudioBuffer<float> dryBuffer;
 
-    // ---- EQ / compressor / distortion / crush / reverb / output ----
+    // EQ, compressor, distortion, crush, delay, reverb, output
     juce::IIRFilter lowShelf[2], highShelf[2];
     juce::SmoothedValue<float> distSmooth, mixSmooth, outSmooth;
     float crushHeld[2] { 0.0f, 0.0f };
     float crushCount[2] { 0.0f, 0.0f };
     float env = 0.0f;
     double sampleRate = 44100.0;
+
+    std::vector<float> dl[2];
+    int dlSize = 1;
+    int dlIdx = 0;
+
     juce::Reverb reverb;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalBuddyProcessor)
