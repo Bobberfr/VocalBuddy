@@ -10,23 +10,25 @@ static const char* kTips[16] = {
     "AUTOTUNE: snaps your voice onto the notes of the Key/Scale you picked. 0 = off, 50 = fully on pitch, 100 = hard robot snap.",
     "How fast the autotune snaps. Low = smooth and natural, high = instant and robotic.",
     "Shifts your voice. Negative = deeper voice, positive = higher (chipmunk). Works even with Tune off.",
-    "Evens out loud and quiet parts. Higher = more squashed and punchy.",
-    "Overdrives the sound for grit and warmth.",
+    "Evens out loud and quiet parts. Higher = Miku squashes flat and bounces back.",
+    "Overdrives the sound for grit. Miku glitches and splits into colour slices.",
     "Blends in a pixelated, bitcrushed copy of your voice.",
-    "Lower = fewer steps in the sound, more gritty and lo-fi.",
-    "Lower = the sound loses high detail, like an old video game.",
-    "Boosts or cuts the low frequencies (below 150 Hz).",
-    "Boosts or cuts the high frequencies (above 6 kHz) for brightness or warmth.",
-    "Adds a room or hall echo around your voice.",
-    "Repeats your voice as echoes after you sing.",
+    "Lower = fewer steps in the sound, more gritty and lo-fi. Shows as fewer colours.",
+    "Lower = the sound loses high detail, like an old video game. Miku stutters.",
+    "Boosts or cuts the low frequencies (below 150 Hz). Shock rings pulse at her feet.",
+    "Boosts or cuts the high frequencies (above 6 kHz). Sparkles burst out.",
+    "Adds a room or hall echo. Rings spread out behind her.",
+    "Repeats your voice as echoes. Ghost copies of Miku trail behind her.",
     "How far apart the echo repeats are.",
     "How many repeats you hear before they fade out.",
     "Blend between your original voice (0) and the effects (100).",
-    "Overall volume of the plugin."
+    "Overall volume. The bars at the bottom show the live level."
 };
 static const juce::uint32 kColours[16] = {
     0xffe040fb, 0xffb388ff, 0xff40c4ff, 0xff9c27b0, 0xffd500f9, 0xffaa00ff, 0xff7c4dff, 0xff651fff,
     0xff8e24aa, 0xffce93d8, 0xffb39ddb, 0xffff80ab, 0xffea80fc, 0xffff4081, 0xffea80fc, 0xffe1bee7 };
+
+static const char* kNoteNames[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
 
 static float hash01 (juce::uint32 n)
 {
@@ -42,7 +44,7 @@ VocalBuddyEditor::VocalBuddyEditor (VocalBuddyProcessor& p)
     : AudioProcessorEditor (&p), proc (p)
 {
     setLookAndFeel (&lnf);
-    miku = juce::Image (juce::Image::ARGB, 400, 500, true);
+    miku = juce::Image (juce::Image::ARGB, 400, 700, true);
 
     for (int i = 0; i < kNum; ++i)
     {
@@ -154,38 +156,48 @@ void VocalBuddyEditor::resized()
 void VocalBuddyEditor::paint (juce::Graphics& g)
 {
     const double t = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    const float W = (float) getWidth(), H = (float) getHeight();
 
     const float tune  = norm (0),  speed = norm (1), pitch = (float) knobs[2].slider.getValue();
     const float comp  = norm (3),  dist  = norm (4), crush = norm (5), bits = norm (6), rate = norm (7);
     const float bass  = norm (8),  treble = norm (9), rev = norm (10), delay = norm (11);
     const float echo  = norm (12), fb    = norm (13), mix = norm (14), out = norm (15);
 
-    // SAMPLE RATE: the picture steps at a lower frame rate, like a low-rate sample
+    // live output level, with a slow fall so the bars look smooth
+    displayLevel = juce::jmax (proc.outLevel.load(), displayLevel * 0.88f);
+
+    // SAMPLE RATE: the picture steps at a lower frame rate
     const float fps = 30.0f - 24.0f * rate;
     const double tAnim = rate > 0.05f ? std::floor (t * fps) / fps : t;
 
-    // COMPRESS and CRUSH both squish Miku; the bigger one wins
+    // squash: compress and crush both flatten Miku, whichever is stronger wins
     const float s = 1.0f - (1.0f - comp) * (1.0f - crush);
-    const float goo = juce::jlimit (0.0f, 1.0f, (s - 0.85f) / 0.15f);
 
     // background
-    juce::ColourGradient bg (juce::Colour (0xff2a0a4a), (float) stage.getCentreX(), (float) stage.getCentreY(),
-                             juce::Colour (0xff050008), 0.0f, 0.0f, true);
+    juce::ColourGradient bg (juce::Colour (0xff3a0f66), (float) stage.getCentreX(), (float) stage.getCentreY(),
+                             juce::Colour (0xff030006), 0.0f, 0.0f, true);
     g.setGradientFill (bg);
     g.fillAll();
 
-    drawGoo (g, goo);
-
-    // REVERB: rings spread out from Miku
-    if (rev > 0.02f && goo < 0.5f)
+    // twinkling background stars
+    for (int k = 0; k < 60; ++k)
     {
-        const auto c = stage.toFloat().getCentre();
+        const float x = hash01 ((juce::uint32) (k * 3 + 1)) * W;
+        const float y = hash01 ((juce::uint32) (k * 3 + 2)) * H;
+        g.setColour (juce::Colours::white.withAlpha (0.12f + 0.2f * (0.5f + 0.5f * (float) std::sin (t * 2.0 + k))));
+        g.fillEllipse (x, y, 2.5f, 2.5f);
+    }
+
+    // REVERB: rings spread out behind Miku
+    const auto sF = stage.toFloat();
+    if (rev > 0.02f)
+    {
         for (int k = 0; k < 3; ++k)
         {
             const float phase = (float) std::fmod (t * 0.35 + (double) k / 3.0, 1.0);
             const float radius = 150.0f + phase * (60.0f + 200.0f * rev);
             g.setColour (juce::Colour (kColours[9]).withAlpha ((1.0f - phase) * rev * 0.7f));
-            g.drawEllipse (juce::Rectangle<float> (radius * 2.0f, radius * 1.6f).withCentre (c), 3.0f);
+            g.drawEllipse (juce::Rectangle<float> (radius * 2.0f, radius * 1.6f).withCentre (sF.getCentre()), 3.0f);
         }
     }
 
@@ -197,12 +209,19 @@ void VocalBuddyEditor::paint (juce::Graphics& g)
     g.drawRoundedRectangle (panelL.toFloat(), 14.0f, 1.5f);
     g.drawRoundedRectangle (panelR.toFloat(), 14.0f, 1.5f);
 
+    // Miku's tails follow the sway with a little lag, like a spring
+    const float swayTarget = std::sin ((float) tAnim * (1.5f + 4.0f * speed)) * (0.4f + 0.6f * speed);
+    tailLag += 0.12f * (swayTarget - tailLag);
+
     // pose for this frame
     MikuPose p;
-    p.sx = 1.0f + 0.6f * s;
-    p.sy = 1.0f - 0.75f * s;
+    p.sx = 1.0f + 0.55f * s;
+    p.sy = juce::jlimit (0.25f, 1.0f, 1.0f - 0.7f * s) + 0.06f * s * std::sin ((float) tAnim * 14.0f);
     p.scale = juce::jlimit (0.6f, 1.4f, 1.0f - 0.025f * pitch);
-    p.sway = std::sin ((float) tAnim * (1.5f + 4.0f * speed)) * (0.4f + 0.6f * speed);
+    p.bob = -pitch * 2.0f + std::sin ((float) tAnim * (1.2f + 3.0f * speed)) * (3.0f + 6.0f * speed) * (1.0f - s);
+    p.sway = swayTarget;
+    p.lag = tailLag;
+    p.armAng = std::sin ((float) tAnim * (2.0f + 5.0f * speed)) * (0.25f + 0.75f * speed);
     p.mouth = juce::jlimit (0.0f, 1.0f, out * (0.7f + 0.3f * std::sin ((float) tAnim * 10.0f)));
     p.lock = juce::jlimit (0.0f, 1.0f, (tune - 0.3f) / 0.2f);
     p.wander = (1.0f - p.lock) * std::sin ((float) tAnim * 2.3f);
@@ -210,45 +229,71 @@ void VocalBuddyEditor::paint (juce::Graphics& g)
     p.xEyes = s > 0.65f;
     p.shake = dist > 0.05f ? (hash01 ((juce::uint32) frameCount * 2654435761u) - 0.5f) * dist * 14.0f : 0.0f;
 
-    // draw Miku into a picture
+    // draw Miku into her picture
     miku.clear (miku.getBounds(), juce::Colours::transparentBlack);
     {
         juce::Graphics gi (miku);
         renderMiku (gi, tAnim, p);
     }
 
-    const auto sF = stage.toFloat();
     const float h = sF.getHeight();
-    const auto dest = juce::Rectangle<float> (h * 0.8f, h).withCentre (sF.getCentre());
+    const auto dest = juce::Rectangle<float> (h * 400.0f / 700.0f, h).withCentre (sF.getCentre());
 
-    // OUTPUT: glowing aura gets brighter
+    // OUTPUT: aura gets brighter with the level
     {
-        juce::ColourGradient aura (juce::Colour (0xffb44cff).withAlpha (0.10f + 0.35f * out), sF.getCentreX(), dest.getCentreY(),
+        juce::ColourGradient aura (juce::Colour (0xffb44cff).withAlpha (0.10f + 0.3f * out + 0.4f * displayLevel),
+                                   sF.getCentreX(), dest.getCentreY(),
                                    juce::Colours::transparentBlack, sF.getX(), dest.getCentreY(), true);
         g.setGradientFill (aura);
         g.fillRect (sF);
     }
 
-    // DELAY: ghost copies of Miku trail behind her and fade with Feedback
+    // OUTPUT: level bars along the bottom of the stage
+    {
+        const int bars = 24;
+        const float bw = (sF.getWidth() - 40.0f) / (float) bars;
+        for (int k = 0; k < bars; ++k)
+        {
+            const float jitter = 0.4f + 0.6f * hash01 ((juce::uint32) (k * 5) + (juce::uint32) (frameCount / 2));
+            const float bh = juce::jlimit (2.0f, 70.0f, displayLevel * 90.0f * jitter);
+            g.setColour (juce::Colour (kColours[15]).withAlpha (0.75f));
+            g.fillRoundedRectangle (sF.getX() + 20.0f + k * bw + 2.0f, sF.getBottom() - 8.0f - bh, bw - 4.0f, bh, 2.0f);
+        }
+    }
+
+    // SQUASH: dust puffs kick out from her feet while she's flattened
+    if (s > 0.3f)
+    {
+        for (int k = 0; k < 16; ++k)
+        {
+            const float ph = (float) std::fmod (t * 0.9 + hash01 ((juce::uint32) k), 1.0);
+            const float dir = (hash01 ((juce::uint32) (k + 100)) - 0.5f) * 2.0f;
+            const float x = sF.getCentreX() + dir * (60.0f + 200.0f * ph);
+            const float y = dest.getBottom() - 12.0f - 60.0f * std::sin (ph * 3.14159f) * hash01 ((juce::uint32) (k + 50));
+            const float r = 4.0f + 6.0f * hash01 ((juce::uint32) (k + 7));
+            g.setColour (juce::Colour (0xffd8c8ff).withAlpha ((1.0f - ph) * s * 0.6f));
+            g.fillEllipse (x - r, y - r, 2.0f * r, 2.0f * r);
+        }
+    }
+
+    // DELAY: ghost copies of Miku trail behind her
     const int nGhost = juce::jlimit (0, 4, (int) std::round (delay * 4.0f));
     const float spacing = 20.0f + echo * 50.0f;
     for (int k = nGhost; k >= 1; --k)
     {
-        const float a = delay * std::pow (0.2f + 0.7f * fb, (float) k) * 0.8f;
-        g.setOpacity (a);
+        g.setOpacity (delay * std::pow (0.2f + 0.7f * fb, (float) k) * 0.8f);
         g.drawImage (miku, dest.translated (-(float) k * spacing, 0.0f));
     }
     g.setOpacity (1.0f);
 
     // main Miku, with DISTORT glitch and CRUSH pixels
-    const float alphaMain = (0.45f + 0.55f * mix) * (1.0f - goo);
-    if (alphaMain > 0.01f)
+    const float alphaMain = 0.45f + 0.55f * mix;
     {
-        // DISTORT: slices shift sideways and magenta/blue bars flash
         if (dist > 0.03f)
         {
+            // slices shift sideways, with a colour bar flashing across
             const int bands = 20;
-            const int srcH = 500 / bands;
+            const int srcH = 700 / bands;
             const int dstH = (int) std::ceil (dest.getHeight() / (float) bands);
             const juce::uint32 seed = (juce::uint32) (frameCount / 3);
 
@@ -265,9 +310,9 @@ void VocalBuddyEditor::paint (juce::Graphics& g)
 
             if (hash01 (seed * 3u) < dist)
             {
-                const int by = (int) (dest.getY() + dest.getHeight() * hash01 (seed * 7u));
+                const float by = dest.getY() + dest.getHeight() * hash01 (seed * 7u);
                 g.setColour (juce::Colour (0xffff2bd6).withAlpha (0.35f * dist));
-                g.fillRect (dest.getX(), (float) by, dest.getWidth(), 6.0f);
+                g.fillRect (dest.getX(), by, dest.getWidth(), 6.0f);
             }
         }
         else
@@ -279,7 +324,7 @@ void VocalBuddyEditor::paint (juce::Graphics& g)
         // CRUSH / BIT DEPTH / SAMPLE RATE: chunky pixels with fewer colours
         if (crush > 0.02f)
         {
-            const int n = juce::jlimit (8, 80, (int) std::round (juce::jmap (rate, 80.0f, 8.0f)));
+            const int n = juce::jlimit (8, 90, (int) std::round (juce::jmap (rate, 90.0f, 10.0f)));
             const int levels = juce::jlimit (2, 32, (int) std::round (juce::jmap (bits, 32.0f, 2.0f)));
             const float lv = (float) (levels - 1);
             const float cell = dest.getWidth() / (float) n;
@@ -306,7 +351,7 @@ void VocalBuddyEditor::paint (juce::Graphics& g)
         g.setOpacity (1.0f);
     }
 
-    // BASS: shock rings pulse out from Miku's feet
+    // BASS: shock rings pulse out from her feet
     if (bass > 0.02f)
     {
         for (int k = 0; k < 2; ++k)
@@ -314,25 +359,28 @@ void VocalBuddyEditor::paint (juce::Graphics& g)
             const float ph = (float) std::fmod (t * (0.8 + bass) + k * 0.5, 1.0);
             const float rx = 40.0f + ph * 160.0f * bass;
             g.setColour (juce::Colour (kColours[8]).withAlpha ((1.0f - ph) * bass));
-            g.drawEllipse (juce::Rectangle<float> (rx * 2.0f, rx * 0.35f).withCentre ({ sF.getCentreX(), dest.getBottom() - 12.0f }), 4.0f);
+            g.drawEllipse (juce::Rectangle<float> (rx * 2.0f, rx * 0.35f)
+                               .withCentre ({ sF.getCentreX(), dest.getBottom() - 10.0f }), 4.0f);
         }
     }
 
-    // TREBLE: sparkles twinkle around Miku
-    const int sparks = (int) std::round (treble * 14.0f);
+    // TREBLE: sparkles burst outward from her
+    const int sparks = (int) std::round (treble * 18.0f);
     for (int k = 0; k < sparks; ++k)
     {
-        const float x = dest.getX() + dest.getWidth() * hash01 ((juce::uint32) (k * 7 + 1));
-        const float y = dest.getY() + dest.getHeight() * hash01 ((juce::uint32) (k * 7 + 2));
-        const float r = 4.0f + 7.0f * (0.5f + 0.5f * (float) std::sin (t * 4.0 + k));
+        const float ph = (float) std::fmod (t * 0.8 + hash01 ((juce::uint32) k), 1.0);
+        const float ang = hash01 ((juce::uint32) (k + 30)) * juce::MathConstants<float>::twoPi;
+        const float r = ph * (140.0f + 60.0f * treble);
+        const float x = sF.getCentreX() + std::cos (ang) * r;
+        const float y = dest.getCentreY() + std::sin (ang) * r * 0.9f;
 
         juce::Path star;
-        star.addStar ({ x, y }, 4, r * 0.3f, r);
-        g.setColour (juce::Colour (kColours[5]).withAlpha (0.9f));
+        star.addStar ({ x, y }, 4, 1.5f, 5.0f + 4.0f * (1.0f - ph));
+        g.setColour (juce::Colour (kColours[5]).withAlpha ((1.0f - ph) * treble));
         g.fillPath (star);
     }
 
-    // TUNE: music notes float up from Miku's head
+    // TUNE: music notes float up from her head
     const int notes = (int) std::round (tune * 5.0f);
     for (int k = 0; k < notes; ++k)
     {
@@ -344,149 +392,249 @@ void VocalBuddyEditor::paint (juce::Graphics& g)
         g.drawLine (nx + 5.0f, ny, nx + 5.0f, ny - 22.0f, 2.0f);
     }
 
+    // live note readout from the pitch detector
+    const float heard = proc.detectedMidi.load();
+    juce::String noteText = "NOTE  --";
+    if (heard >= 0.0f)
+    {
+        const int m = (int) std::round (heard);
+        noteText = "NOTE  " + juce::String (kNoteNames[((m % 12) + 12) % 12]) + juce::String (m / 12 - 1);
+    }
+    g.setColour (juce::Colour (0xffe0aaff).withAlpha (0.9f));
+    g.setFont (juce::FontOptions (18.0f));
+    g.drawText (noteText, (int) sF.getX(), (int) sF.getY() + 4, (int) sF.getWidth(), 24, juce::Justification::centred);
+
     g.setColour (juce::Colour (0xffe0aaff));
-    g.setFont (24.0f);
+    g.setFont (juce::FontOptions (24.0f));
     g.drawText ("VOCAL BUDDY", 0, 10, getWidth(), 30, juce::Justification::centred);
 }
 
 // ======================= MIKU =======================
 
-// Draws Miku in a 400x500 picture. Her local origin is her head centre.
+// Draws Miku, full body, in a 400x700 picture. Her local origin is her head centre,
+// and her feet are at local y = 400.
 void VocalBuddyEditor::renderMiku (juce::Graphics& g, double t, const MikuPose& p)
 {
     const float tt = (float) t;
 
-    // squish and size, anchored at her feet (local y = 210 sits at picture y = 350)
+    // squash, size and bounce, anchored at her feet (local y = 400 sits at picture y = 660)
     g.addTransform (juce::AffineTransform::scale (p.sx * p.scale, p.sy * p.scale)
-                        .translated (200.0f + p.shake, 350.0f - 210.0f * p.sy * p.scale));
+                        .translated (200.0f + p.shake, 660.0f - 400.0f * p.sy * p.scale + p.bob));
 
-    const juce::Colour hair (0xff39c5bb), hairDark (0xff1b8a84), skin (0xffffe9e0);
-    const juce::Colour outline (0xff0a1420), grey (0xff9a9aab), greyDark (0xff5f5f74);
-    const juce::Colour black (0xff161624);
+    const juce::Colour hair (0xff39c5bb), hairDark (0xff127a74), skin (0xffffe9e0);
+    const juce::Colour outline (0xff0a1420), grey (0xff9a9aab), greyDark (0xff4f4f66), black (0xff161624);
 
-    // twin tails (speed makes the tips swing)
+    // speed lines
+    if (p.sway * p.sway > 0.5f)
+    {
+        g.setColour (hair.withAlpha (0.35f));
+        for (int k = 0; k < 3; ++k)
+        {
+            const float y = -60.0f + (float) k * 70.0f;
+            g.drawLine (-160.0f, y, -130.0f, y, 3.0f);
+            g.drawLine (160.0f, y, 130.0f, y, 3.0f);
+        }
+    }
+
+    // twin tails: tips follow the lagged sway
     for (int side = -1; side <= 1; side += 2)
     {
-        const float s = (float) side;
-        const float sw = p.sway * 12.0f;
+        const float sd = (float) side;
+        const float lag = p.lag * 18.0f;
 
         juce::Path tail;
-        tail.startNewSubPath (s * 48.0f, -30.0f);
-        tail.cubicTo (s * 120.0f, -10.0f, s * 105.0f + sw, 90.0f, s * 70.0f + sw * 1.5f, 175.0f);
-        tail.lineTo (s * 50.0f + sw, 160.0f);
-        tail.cubicTo (s * 70.0f, 100.0f, s * 40.0f, 30.0f, s * 22.0f, 10.0f);
+        tail.startNewSubPath (sd * 50.0f, -40.0f);
+        tail.cubicTo (sd * 130.0f, 0.0f, sd * 120.0f + lag * 0.5f, 150.0f, sd * 100.0f + lag, 262.0f);
+        tail.lineTo (sd * 86.0f + lag, 258.0f);
+        tail.cubicTo (sd * 104.0f + lag * 0.5f, 150.0f, sd * 78.0f, 40.0f, sd * 30.0f, 0.0f);
         tail.closeSubPath();
 
-        g.setColour (hair);
+        g.setGradientFill (juce::ColourGradient (hair, 0.0f, -40.0f, hairDark, 0.0f, 262.0f, false));
         g.fillPath (tail);
         g.setColour (outline);
         g.strokePath (tail, juce::PathStrokeType (3.0f));
+
+        // hair ties
+        g.setColour (black);
+        g.fillRoundedRectangle (sd * 60.0f - 9.0f, -26.0f, 18.0f, 12.0f, 4.0f);
     }
 
-    // back hair
+    // back hair and the little antenna curl on top
     g.setColour (hair);
-    g.fillEllipse (-76.0f, -122.0f, 152.0f, 170.0f);
+    g.fillEllipse (-80.0f, -128.0f, 160.0f, 176.0f);
     g.setColour (outline);
-    g.drawEllipse (-76.0f, -122.0f, 152.0f, 170.0f, 3.0f);
+    g.drawEllipse (-80.0f, -128.0f, 160.0f, 176.0f, 3.0f);
 
-    // neck
-    g.setColour (skin);
-    g.fillRect (-14.0f, 68.0f, 28.0f, 40.0f);
+    juce::Path antenna;
+    antenna.startNewSubPath (0.0f, -124.0f);
+    antenna.quadraticTo (22.0f, -162.0f, 6.0f, -172.0f);
+    g.setColour (hair);
+    g.strokePath (antenna, juce::PathStrokeType (7.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
-    // sleeves and cuffs
+    // thigh-high stockings with teal trim, and boots
     for (int side = -1; side <= 1; side += 2)
     {
-        const float x = side < 0 ? -104.0f : 68.0f;
+        const float sd = (float) side;
         g.setColour (black);
-        g.fillRoundedRectangle (x, 135.0f, 36.0f, 78.0f, 12.0f);
+        g.fillRoundedRectangle (sd * 21.0f - 17.0f, 250.0f, 34.0f, 124.0f, 10.0f);
         g.setColour (hair);
-        g.fillRoundedRectangle (x - 2.0f, 196.0f, 40.0f, 14.0f, 5.0f);
+        g.fillRect (sd * 21.0f - 17.0f, 248.0f, 34.0f, 10.0f);
+        g.setColour (black);
+        g.fillRoundedRectangle (sd * 21.0f - 24.0f, 356.0f, 48.0f, 46.0f, 10.0f);
+        g.setColour (hair);
+        g.fillRect (sd * 21.0f - 24.0f, 364.0f, 48.0f, 5.0f);
+        g.setColour (outline);
+        g.drawRoundedRectangle (sd * 21.0f - 24.0f, 356.0f, 48.0f, 46.0f, 10.0f, 2.0f);
     }
 
-    // shirt
-    juce::Path shirt;
-    shirt.startNewSubPath (-60.0f, 100.0f);
-    shirt.lineTo (60.0f, 100.0f);
-    shirt.lineTo (80.0f, 205.0f);
-    shirt.lineTo (-80.0f, 205.0f);
-    shirt.closeSubPath();
+    // pleated skirt with black hem and teal stripe
+    juce::Path skirt;
+    skirt.startNewSubPath (-42.0f, 186.0f);
+    skirt.lineTo (42.0f, 186.0f);
+    skirt.lineTo (84.0f, 290.0f);
+    skirt.lineTo (-84.0f, 290.0f);
+    skirt.closeSubPath();
     g.setColour (grey);
-    g.fillPath (shirt);
+    g.fillPath (skirt);
     g.setColour (outline);
-    g.strokePath (shirt, juce::PathStrokeType (3.0f));
+    g.strokePath (skirt, juce::PathStrokeType (3.0f));
 
-    // collar wedges
     g.setColour (greyDark);
-    g.fillPath (juce::Path ([] { juce::Path q; q.addTriangle (-62.0f, 98.0f, -10.0f, 100.0f, -30.0f, 140.0f); return q; }()));
-    g.fillPath (juce::Path ([] { juce::Path q; q.addTriangle (62.0f, 98.0f, 10.0f, 100.0f, 30.0f, 140.0f); return q; }()));
+    for (int k = -3; k <= 3; ++k)
+        g.drawLine ((float) k * 13.0f, 192.0f, (float) k * 24.0f, 286.0f, 1.5f);
+
+    g.setColour (hair);
+    g.fillRect (-86.0f, 280.0f, 172.0f, 4.0f);
+    g.setColour (black);
+    g.fillRoundedRectangle (-86.0f, 284.0f, 172.0f, 12.0f, 5.0f);
+
+    // sleeveless top with a waist band
+    juce::Path top;
+    top.startNewSubPath (-60.0f, 100.0f);
+    top.lineTo (60.0f, 100.0f);
+    top.lineTo (44.0f, 192.0f);
+    top.lineTo (-44.0f, 192.0f);
+    top.closeSubPath();
+    g.setColour (grey);
+    g.fillPath (top);
+    g.setColour (outline);
+    g.strokePath (top, juce::PathStrokeType (3.0f));
+
+    g.setColour (hair);
+    g.fillRect (-45.0f, 186.0f, 90.0f, 7.0f);
+
+    // teal ruffle along the neckline
+    for (int k = 0; k < 8; ++k)
+    {
+        const float x0 = -58.0f + (float) k * 14.5f;
+        juce::Path z;
+        z.addTriangle (x0, 100.0f, x0 + 14.5f, 100.0f, x0 + 7.25f, 113.0f);
+        g.fillPath (z);
+    }
 
     // tie
     juce::Path tie;
-    tie.startNewSubPath (-9.0f, 104.0f);
-    tie.lineTo (9.0f, 104.0f);
-    tie.lineTo (14.0f, 172.0f);
-    tie.lineTo (0.0f, 196.0f);
-    tie.lineTo (-14.0f, 172.0f);
+    tie.startNewSubPath (-7.0f, 102.0f);
+    tie.lineTo (7.0f, 102.0f);
+    tie.lineTo (11.0f, 150.0f);
+    tie.lineTo (0.0f, 184.0f);
+    tie.lineTo (-11.0f, 150.0f);
     tie.closeSubPath();
     g.setColour (hair);
     g.fillPath (tie);
     g.setColour (outline);
     g.strokePath (tie, juce::PathStrokeType (2.0f));
 
-    // face
+    // arms: black sleeves, teal cuffs, skin forearms, and arms that wave with Speed
+    for (int side = -1; side <= 1; side += 2)
+    {
+        const float sd = (float) side;
+        const float shX = sd * 60.0f, shY = 110.0f;
+        const float elX = sd * (90.0f + p.armAng * 6.0f), elY = 180.0f;
+        const float haX = sd * (102.0f + p.armAng * 12.0f), haY = 238.0f - std::abs (p.armAng) * 12.0f;
+
+        juce::Path upper;
+        upper.startNewSubPath (shX, shY);
+        upper.lineTo (elX, elY);
+        g.setColour (black);
+        g.strokePath (upper, juce::PathStrokeType (34.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+        g.setColour (hair);
+        g.fillRoundedRectangle (elX - 17.0f, elY - 6.0f, 34.0f, 10.0f, 4.0f);
+
+        juce::Path fore;
+        fore.startNewSubPath (elX, elY);
+        fore.lineTo (haX, haY);
+        g.setColour (skin);
+        g.strokePath (fore, juce::PathStrokeType (15.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+        g.fillEllipse (haX - 8.0f, haY - 8.0f, 16.0f, 16.0f);
+    }
+
+    // neck
     g.setColour (skin);
+    g.fillRect (-13.0f, 68.0f, 26.0f, 44.0f);
+
+    // face
     g.fillEllipse (-50.0f, -36.0f, 100.0f, 112.0f);
     g.setColour (outline);
     g.drawEllipse (-50.0f, -36.0f, 100.0f, 112.0f, 2.0f);
 
-    // bangs
+    // bangs and side locks
     g.setColour (hair);
-    g.fillEllipse (-64.0f, -96.0f, 128.0f, 108.0f);
+    g.fillEllipse (-64.0f, -98.0f, 128.0f, 110.0f);
     g.setColour (outline);
-    g.drawEllipse (-64.0f, -96.0f, 128.0f, 108.0f, 2.0f);
+    g.drawEllipse (-64.0f, -98.0f, 128.0f, 110.0f, 2.0f);
     g.setColour (juce::Colours::white.withAlpha (0.35f));
-    g.fillEllipse (-30.0f, -82.0f, 30.0f, 12.0f);
+    g.fillEllipse (-30.0f, -84.0f, 30.0f, 12.0f);
 
-    // side locks
     g.setColour (hair);
-    g.fillRoundedRectangle (-66.0f, -8.0f, 20.0f, 84.0f, 9.0f);
-    g.fillRoundedRectangle (46.0f, -8.0f, 20.0f, 84.0f, 9.0f);
+    g.fillRoundedRectangle (-68.0f, -10.0f, 22.0f, 94.0f, 10.0f);
+    g.fillRoundedRectangle (46.0f, -10.0f, 22.0f, 94.0f, 10.0f);
 
     // eyes
     for (int side = -1; side <= 1; side += 2)
     {
-        const float s = (float) side;
-        const float ex = s * 26.0f, ey = 22.0f;
+        const float sd = (float) side;
+        const float ex = sd * 24.0f, ey = 20.0f;
 
+        g.setColour (outline);
         if (p.xEyes)
         {
-            g.setColour (outline);
             g.drawLine (ex - 6.0f, ey - 6.0f, ex + 6.0f, ey + 6.0f, 3.0f);
             g.drawLine (ex - 6.0f, ey + 6.0f, ex + 6.0f, ey - 6.0f, 3.0f);
             continue;
         }
 
         g.setColour (juce::Colours::white);
-        g.fillEllipse (ex - 13.0f, ey - 14.0f, 26.0f, 28.0f);
+        g.fillEllipse (ex - 15.0f, ey - 16.0f, 30.0f, 32.0f);
 
-        g.setColour (hair);
-        g.fillEllipse (ex - 10.0f, ey - 11.0f, 20.0f, 22.0f);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff7ff0ea), ex, ey - 12.0f,
+                                                 juce::Colour (0xff0f7a86), ex, ey + 14.0f, false));
+        g.fillEllipse (ex - 11.0f, ey - 13.0f, 22.0f, 26.0f);
 
-        // pupil: a wandering dot when tune is low, a locked square when tune is high
-        const float px = ex + p.wander * 5.0f, py = ey - 1.0f;
-        g.setColour (juce::Colour (0xff0a0a16));
+        // pupil: a wandering dot when Tune is low, a locked square when it's high
+        g.setColour (juce::Colour (0xff06202a));
         if (p.lock > 0.5f)
-            g.fillRect (ex - 4.0f, ey - 4.0f, 8.0f, 8.0f);
+            g.fillRect (ex - 4.0f, ey - 5.0f, 8.0f, 10.0f);
         else
-            g.fillEllipse (px - 4.5f, py - 4.5f, 9.0f, 9.0f);
+            g.fillEllipse (ex + p.wander * 4.0f - 4.5f, ey - 4.5f, 9.0f, 9.0f);
 
         g.setColour (juce::Colours::white);
-        g.fillEllipse (ex - 6.0f, ey - 8.0f, 5.0f, 5.0f);
+        g.fillEllipse (ex - 7.0f, ey - 9.0f, 6.0f, 6.0f);
+        g.fillEllipse (ex + 3.0f, ey + 3.0f, 3.0f, 3.0f);
 
-        // eyelid and lash
+        // upper lash and flick
+        juce::Path lid;
+        lid.startNewSubPath (ex - 16.0f, ey - 4.0f);
+        lid.quadraticTo (ex, ey - 22.0f, ex + 16.0f, ey - 4.0f);
         g.setColour (outline);
-        g.drawLine (ex - 14.0f * s, ey - 12.0f, ex + 14.0f * s, ey - 12.0f, 3.0f);
-        g.drawLine (ex + 14.0f * s, ey - 12.0f, ex + 20.0f * s, ey - 18.0f, 2.0f);
+        g.strokePath (lid, juce::PathStrokeType (3.0f));
+        g.drawLine (ex + 16.0f * sd, ey - 4.0f, ex + 22.0f * sd, ey - 10.0f, 2.0f);
+
+        // eyebrow
+        g.setColour (hairDark);
+        g.drawLine (ex - 10.0f, ey - 26.0f, ex + 10.0f, ey - 27.0f, 2.5f);
     }
 
     // blush
@@ -496,7 +644,7 @@ void VocalBuddyEditor::renderMiku (juce::Graphics& g, double t, const MikuPose& 
         g.fillEllipse ((float) side * 38.0f - 11.0f, 40.0f, 22.0f, 10.0f);
     }
 
-    // mouth: a flat line when squished, otherwise opens with Output
+    // mouth: a flat line when squashed, otherwise opens with Output
     if (p.xEyes)
     {
         g.setColour (outline);
@@ -515,50 +663,5 @@ void VocalBuddyEditor::renderMiku (juce::Graphics& g, double t, const MikuPose& 
         }
     }
 
-    // SPEED: small motion marks behind her when speed is high
-    if (p.sway * p.sway > 0.6f)
-    {
-        g.setColour (hair.withAlpha (0.4f));
-        g.drawLine (-110.0f, -40.0f + tt * 0.0f, -95.0f, -40.0f, 3.0f);
-        g.drawLine (110.0f, -40.0f, 95.0f, -40.0f, 3.0f);
-    }
-}
-
-// At the top of the squish Miku bursts into purple goo that splatters over the window
-void VocalBuddyEditor::drawGoo (juce::Graphics& g, float goo)
-{
-    if (goo <= 0.001f)
-        return;
-
-    const float e = 1.0f - std::pow (1.0f - goo, 3.0f);
-    const float W = (float) getWidth(), H = (float) getHeight();
-    const float ox = (float) stage.getCentreX();
-    const float oy = (float) stage.getBottom() - 50.0f;
-
-    g.setColour (juce::Colour (0xff2d0a4e));
-    g.fillEllipse (ox - 190.0f * e - 4.0f, oy - 12.0f * e - 4.0f, 380.0f * e + 8.0f, 40.0f * e + 8.0f);
-    g.setColour (juce::Colour (0xff8a2be2));
-    g.fillEllipse (ox - 190.0f * e, oy - 12.0f * e, 380.0f * e, 40.0f * e);
-
-    for (int i = 0; i < 40; ++i)
-    {
-        const float fx = hash01 ((juce::uint32) (i * 7 + 1)) * W;
-        const float fy = hash01 ((juce::uint32) (i * 7 + 2)) * H;
-        const float r3 = hash01 ((juce::uint32) (i * 7 + 3));
-        const float R = 6.0f + 36.0f * r3 * r3;
-
-        const float x = ox + (fx - ox) * e;
-        const float y = oy + (fy - oy) * e;
-        const float r = R * e;
-
-        g.setColour (juce::Colour (0xff8a2be2).withAlpha (0.5f * (1.0f - e)));
-        g.drawLine (ox, oy, x, y, 1.0f + R * 0.25f * (1.0f - e));
-
-        g.setColour (juce::Colour (0xff2d0a4e));
-        g.fillEllipse (x - r - 3.0f, y - r - 3.0f, 2.0f * r + 6.0f, 2.0f * r + 6.0f);
-        g.setColour (juce::Colour (0xff9b3df5));
-        g.fillEllipse (x - r, y - r, 2.0f * r, 2.0f * r);
-        g.setColour (juce::Colour (0x66ffffff));
-        g.fillEllipse (x - r * 0.5f, y - r * 0.6f, r * 0.45f, r * 0.35f);
-    }
+    (void) tt;
 }

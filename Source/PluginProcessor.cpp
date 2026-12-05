@@ -141,6 +141,7 @@ void VocalBuddyProcessor::detectPitch (long long idx, int key, int scaleIdx, flo
         {
             voiced = false;
             hasNote = false;
+            detectedMidi.store (-1.0f);
         }
     };
 
@@ -246,6 +247,7 @@ void VocalBuddyProcessor::detectPitch (long long idx, int key, int scaleIdx, flo
         tmp[i] = midiHist[i];
     std::sort (tmp, tmp + histCount);
     const float midi = tmp[histCount / 2];
+    detectedMidi.store (midi);
 
     float shift = pitchOffset;
 
@@ -447,7 +449,7 @@ void VocalBuddyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
 
     dryBuffer.setSize (2, n, false, false, true);
 
-    pitchOffset = get ("pitch");
+    pitchOffset += 0.15f * (get ("pitch") - pitchOffset);
     runAutoTune (buffer, get ("tune"), get ("speed"),
                  juce::jlimit (0, 11, (int) get ("key")),
                  juce::jlimit (0, 7, (int) get ("scale")));
@@ -582,6 +584,11 @@ void VocalBuddyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
             data[c][i] = (dry * (1.0f - m) + wet * m) * o;
         }
     }
+
+    float peak = 0.0f;
+    for (int c = 0; c < channels; ++c)
+        peak = juce::jmax (peak, buffer.getMagnitude (c, 0, n));
+    outLevel.store (peak);
 }
 
 // ======================= PRESETS =======================

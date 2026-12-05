@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <vector>
+#include <atomic>
 
 class VocalBuddyProcessor : public juce::AudioProcessor
 {
@@ -32,6 +33,10 @@ public:
     void setStateInformation (const void* data, int sizeInBytes) override;
 
     juce::AudioProcessorValueTreeState apvts;
+
+    // read by the editor for the note display and the level bars
+    std::atomic<float> detectedMidi { -1.0f };
+    std::atomic<float> outLevel { 0.0f };
 
     static juce::StringArray getPresetNames();
     void applyPreset (int index);

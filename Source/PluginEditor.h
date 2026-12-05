@@ -41,18 +41,21 @@ public:
     }
 };
 
-// Pose values that control how Miku is drawn each frame
+// Values that control how Miku is drawn each frame
 struct MikuPose
 {
-    float sx = 1.0f, sy = 1.0f;   // squish (compress / crush)
+    float sx = 1.0f, sy = 1.0f;   // squash (compress / crush)
     float scale = 1.0f;           // size (pitch: high = small, deep = big)
+    float bob = 0.0f;             // vertical bounce (pitch, speed)
     float sway = 0.0f;            // twin-tail swing (speed)
-    float mouth = 0.0f;           // mouth open amount (output)
+    float lag = 0.0f;             // tails follow the sway a little late (spring)
+    float armAng = 0.0f;          // arm wave (speed)
+    float mouth = 0.0f;           // mouth open (output)
     float lock = 0.0f;            // 0 = wandering eyes, 1 = locked robot eyes (tune)
     float wander = 0.0f;
     float blush = 0.0f;
     float shake = 0.0f;           // horizontal jitter (distort)
-    bool  xEyes = false;          // squished too far
+    bool  xEyes = false;          // squashed too far
 };
 
 class VocalBuddyEditor : public juce::AudioProcessorEditor,
@@ -70,7 +73,6 @@ private:
 
     float norm (int i) const;
     void renderMiku (juce::Graphics& g, double t, const MikuPose& p);
-    void drawGoo (juce::Graphics& g, float goo);
 
     struct Knob
     {
@@ -89,6 +91,8 @@ private:
     juce::Rectangle<int> stage, panelL, panelR;
     juce::Image miku;
     int frameCount = 0;
+    float tailLag = 0.0f;
+    float displayLevel = 0.0f;
 
     juce::ComboBox keyBox, scaleBox, presetBox;
     juce::Label keyLabel, scaleLabel;
