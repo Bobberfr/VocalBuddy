@@ -49,6 +49,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout VocalBuddyProcessor::createL
     add ("feedback", "Feedback",   40.0f);
     add ("mix",      "Dry/Wet",   100.0f);
     add ("output",   "Output",     50.0f);
+    add ("groove",   "Beat Gate",   0.0f);
 
     layout.add (std::make_unique<AudioParameterChoice> (
         ParameterID { "key", 1 }, "Key",
@@ -449,6 +450,36 @@ void VocalBuddyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
                  juce::jlimit (0, 11, (int) get ("key")),
                  juce::jlimit (0, 7, (int) get ("scale")));
 
+    // BEAT GATE: chops the voice on the 1/16 grid, locked to the DAW tempo.
+    // It runs after the autotune and only changes the volume, never the pitch.
+    {
+        const float depth = get ("groove") / 100.0f;
+        const float bpmG = bpmNow.load();
+
+        if (depth > 0.001f && bpmG > 20.0f)
+        {
+            const double sixteenthsPerSample = (double) bpmG / 60.0 * 4.0 / sampleRate;
+            double ph = (double) beatPos.load() * 4.0;
+            const float coef = 1.0f - std::exp (-1.0f / (0.004f * (float) sampleRate));
+
+            for (int i = 0; i < n; ++i)
+            {
+                const float frac = (float) (ph - std::floor (ph));
+                const float target = frac < 0.6f ? 1.0f : 1.0f - depth;
+                gateGain += coef * (target - gateGain);
+
+                for (int c = 0; c < channels; ++c)
+                    buffer.getWritePointer (c)[i] *= gateGain;
+
+                ph += sixteenthsPerSample;
+            }
+        }
+        else
+        {
+            gateGain = 1.0f;
+        }
+    }
+
     distSmooth.setTargetValue (dist);
     mixSmooth.setTargetValue (mix01);
     outSmooth.setTargetValue (juce::Decibels::decibelsToGain (outDb));
@@ -592,6 +623,28 @@ void VocalBuddyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     for (int c = 0; c < channels; ++c)
         peak = juce::jmax (peak, buffer.getMagnitude (c, 0, n));
     outLevel.store (peak);
+
+    // frequency split for the visuals only: energy below and above ~150 Hz
+    {
+        float lowE = 0.0f, highE = 0.0f;
+        const float a = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 150.0f / (float) sampleRate);
+
+        for (int i = 0; i < n; ++i)
+        {
+            float x = 0.0f;
+            for (int c = 0; c < channels; ++c)
+                x += buffer.getSample (c, i);
+            x /= (float) juce::jmax (1, channels);
+
+            lpState += a * (x - lpState);
+            const float hi = x - lpState;
+            lowE += lpState * lpState;
+            highE += hi * hi;
+        }
+
+        bandLow.store (std::sqrt (lowE / (float) juce::jmax (1, n)));
+        bandHigh.store (std::sqrt (highE / (float) juce::jmax (1, n)));
+    }
 }
 
 // ======================= PRESETS =======================

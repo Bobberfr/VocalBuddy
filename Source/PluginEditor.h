@@ -47,15 +47,15 @@ struct MonsterVals
     float tune = 0.0f, speed = 0.4f;
     float comp = 0.3f, dist = 0.0f, crush = 0.0f, bits = 0.4f, rate = 0.4f;
     float bass = 0.5f, treble = 0.5f, reverb = 0.0f;
-    float delay = 0.0f, echo = 0.4f, fb = 0.4f, mix = 1.0f, out = 0.5f;
+    float delay = 0.0f, echo = 0.4f, fb = 0.4f, mix = 1.0f, out = 0.5f, gate = 0.0f;
 };
 
-// Values the humanoid monster needs each frame
+// Values the monster needs each frame
 struct MonsterPose
 {
     float out = 0.5f, dist = 0.0f, tune = 0.0f, speed = 0.4f;
     float bass = 0.5f, treble = 0.5f, beat = 0.0f;
-    float lock = 0.0f, wander = 0.0f;
+    float lock = 0.0f, wander = 0.0f, tilt = 0.0f;
     bool  xEyes = false;
 };
 
@@ -73,11 +73,12 @@ private:
     void timerCallback() override { ++frameCount; repaint(); }
 
     float norm (int i) const;
+    void buildBackdrop();
     void renderMonster (juce::Graphics& g, double t, const MonsterPose& p);
     void paintMonster  (juce::Graphics& g, juce::Rectangle<float> dest, double t,
                         const MonsterPose& p, float goo, const MonsterVals& v);
     void drawChamber   (juce::Graphics& g, juce::Rectangle<float> area, float s, float beat,
-                        float bass, float treble, double t);
+                        float bass, float treble, double t, float highRatio, float bandLevel);
     void drawPress     (juce::Graphics& g, juce::Rectangle<float> area, float bottomY, float s);
     void drawGoo       (juce::Graphics& g, float goo);
 
@@ -88,7 +89,7 @@ private:
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
     };
 
-    static constexpr int kNum = 15;
+    static constexpr int kNum = 16;
 
     PurpleLook lnf;
     juce::TooltipWindow tip { this, 400 };
@@ -97,7 +98,9 @@ private:
     Knob knobs[kNum];
     juce::Rectangle<int> stage, panelL, panelR;
     juce::Image monsterImg;
+    juce::Image backdrop;          // cached static background (grid, glow, vignette, scanlines)
     int frameCount = 0;
+    float smoothLow = 0.0f, smoothHigh = 0.0f, smoothLevel = 0.0f;
 
     juce::ComboBox keyBox, scaleBox, presetBox;
     juce::Label keyLabel, scaleLabel;

@@ -39,6 +39,8 @@ public:
     std::atomic<float> outLevel { 0.0f };
     std::atomic<float> bpmNow { 0.0f };    // tempo from the DAW (0 = unknown)
     std::atomic<float> beatPos { 0.0f };   // position within the current beat, 0..1
+    std::atomic<float> bandLow { 0.0f };   // energy below ~150 Hz (for the speaker waves)
+    std::atomic<float> bandHigh { 0.0f };  // energy above ~150 Hz
 
     static juce::StringArray getPresetNames();
     void applyPreset (int index);
@@ -87,6 +89,8 @@ private:
     float crushHeld[2] { 0.0f, 0.0f };
     float crushCount[2] { 0.0f, 0.0f };
     float env = 0.0f;
+    float gateGain = 1.0f;
+    float lpState = 0.0f;
     double sampleRate = 44100.0;
 
     std::vector<float> dl[2];
