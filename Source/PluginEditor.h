@@ -41,10 +41,10 @@ public:
     }
 };
 
-// Current knob values, each scaled to 0..1 (Pitch is -12..12 semitones in the struct)
+// Current knob values, each scaled to 0..1
 struct MonsterVals
 {
-    float tune = 0.0f, speed = 0.4f, pitch = 0.0f;
+    float tune = 0.0f, speed = 0.4f;
     float comp = 0.3f, dist = 0.0f, crush = 0.0f, bits = 0.4f, rate = 0.4f;
     float bass = 0.5f, treble = 0.5f, reverb = 0.0f;
     float delay = 0.0f, echo = 0.4f, fb = 0.4f, mix = 1.0f, out = 0.5f;
@@ -75,7 +75,7 @@ private:
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
     };
 
-    static constexpr int kNum = 16;
+    static constexpr int kNum = 15;
 
     PurpleLook lnf;
     juce::TooltipWindow tip { this, 400 };

@@ -1,15 +1,14 @@
 #include "PluginEditor.h"
 #include <cmath>
 
-// Knob order: left panel = 0-7, right panel = 8-15
-static const char* kIds[16]   = { "tune", "speed", "pitch", "compress", "distort", "crush", "bits", "rate",
-                                  "bass", "treble", "reverb", "delay", "echotime", "feedback", "mix", "output" };
-static const char* kNames[16] = { "TUNE", "SPEED", "PITCH", "COMPRESS", "DISTORT", "CRUSH", "BIT DEPTH", "SAMPLE RATE",
-                                  "BASS", "TREBLE", "REVERB", "DELAY", "ECHO TIME", "FEEDBACK", "DRY/WET", "OUTPUT" };
-static const char* kTips[16] = {
+// Left panel = 0-7, right panel = 8-14
+static const char* kIds[15]   = { "tune", "speed", "compress", "distort", "crush", "bits", "rate", "bass",
+                                  "treble", "reverb", "delay", "echotime", "feedback", "mix", "output" };
+static const char* kNames[15] = { "TUNE", "SPEED", "COMPRESS", "DISTORT", "CRUSH", "BIT DEPTH", "SAMPLE RATE", "BASS",
+                                  "TREBLE", "REVERB", "DELAY", "ECHO TIME", "FEEDBACK", "DRY/WET", "OUTPUT" };
+static const char* kTips[15] = {
     "AUTOTUNE: snaps your voice onto the notes of the Key/Scale you picked. 0 = off, 50 = fully on pitch, 100 = hard robot snap.",
     "How fast the autotune snaps. Low = smooth and natural, high = instant and robotic.",
-    "Shifts your voice. Negative = deeper voice, positive = higher (chipmunk). Works even with Tune off.",
     "Evens out loud and quiet parts. Higher = the monster gets squashed flat.",
     "Overdrives the sound for grit. The monster glitches into slices.",
     "Blends in a pixelated, bitcrushed copy of your voice. The monster turns to pixels.",
@@ -24,9 +23,9 @@ static const char* kTips[16] = {
     "Blend between your original voice (0) and the effects (100).",
     "Overall volume. A louder output opens his mouth wider."
 };
-static const juce::uint32 kColours[16] = {
-    0xffe040fb, 0xffb388ff, 0xff40c4ff, 0xff9c27b0, 0xffd500f9, 0xffaa00ff, 0xff7c4dff, 0xff651fff,
-    0xff8e24aa, 0xffce93d8, 0xffb39ddb, 0xffff80ab, 0xffea80fc, 0xffff4081, 0xffea80fc, 0xffe1bee7 };
+static const juce::uint32 kColours[15] = {
+    0xffe040fb, 0xffb388ff, 0xff9c27b0, 0xffd500f9, 0xffaa00ff, 0xff7c4dff, 0xff651fff, 0xff8e24aa,
+    0xffce93d8, 0xffb39ddb, 0xffff80ab, 0xffea80fc, 0xffff4081, 0xffea80fc, 0xffe1bee7 };
 
 static const char* kNoteNames[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
 
@@ -54,7 +53,7 @@ VocalBuddyEditor::VocalBuddyEditor (VocalBuddyProcessor& p)
         k.slider.setRotaryParameters (juce::MathConstants<float>::pi * 1.2f,
                                       juce::MathConstants<float>::pi * 2.8f, true);
         k.slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 56, 18);
-        k.slider.setNumDecimalPlacesToDisplay (i == 2 ? 1 : 0);
+        k.slider.setNumDecimalPlacesToDisplay (0);
         k.slider.setColour (juce::Slider::rotarySliderFillColourId, juce::Colour (kColours[i]));
         k.slider.setColour (juce::Slider::textBoxTextColourId, juce::Colours::white);
         k.slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
@@ -118,8 +117,7 @@ VocalBuddyEditor::VocalBuddyEditor (VocalBuddyProcessor& p)
 
 float VocalBuddyEditor::norm (int i) const
 {
-    const float v = (float) knobs[i].slider.getValue();
-    return i == 2 ? (v + 12.0f) / 24.0f : v / 100.0f;
+    return (float) knobs[i].slider.getValue() / 100.0f;
 }
 
 void VocalBuddyEditor::resized()
@@ -137,17 +135,22 @@ void VocalBuddyEditor::resized()
     stage  = juce::Rectangle<int> (panelL.getRight() + 10, top,
                                    panelR.getX() - panelL.getRight() - 20, ch * 4);
 
+    // left: 8 knobs in a 2x4 grid
     for (int i = 0; i < 8; ++i)
     {
         const int col = i % 2, row = i / 2;
+        auto cell = juce::Rectangle<int> (panelL.getX() + col * cw, top + row * ch, cw, ch).reduced (4);
+        knobs[i].label.setBounds (cell.removeFromTop (20));
+        knobs[i].slider.setBounds (cell);
+    }
 
-        auto cellL = juce::Rectangle<int> (panelL.getX() + col * cw, top + row * ch, cw, ch).reduced (4);
-        knobs[i].label.setBounds (cellL.removeFromTop (20));
-        knobs[i].slider.setBounds (cellL);
-
-        auto cellR = juce::Rectangle<int> (panelR.getX() + col * cw, top + row * ch, cw, ch).reduced (4);
-        knobs[i + 8].label.setBounds (cellR.removeFromTop (20));
-        knobs[i + 8].slider.setBounds (cellR);
+    // right: 7 knobs in a 2x4 grid (last cell empty)
+    for (int i = 8; i < kNum; ++i)
+    {
+        const int j = i - 8, col = j % 2, row = j / 2;
+        auto cell = juce::Rectangle<int> (panelR.getX() + col * cw, top + row * ch, cw, ch).reduced (4);
+        knobs[i].label.setBounds (cell.removeFromTop (20));
+        knobs[i].slider.setBounds (cell);
     }
 }
 
@@ -158,10 +161,10 @@ void VocalBuddyEditor::paint (juce::Graphics& g)
     const double t = juce::Time::getMillisecondCounterHiRes() * 0.001;
 
     MonsterVals v;
-    v.tune   = norm (0);  v.speed = norm (1);  v.pitch = (float) knobs[2].slider.getValue();
-    v.comp   = norm (3);  v.dist  = norm (4);  v.crush = norm (5);  v.bits = norm (6);  v.rate = norm (7);
-    v.bass   = norm (8);  v.treble = norm (9); v.reverb = norm (10); v.delay = norm (11);
-    v.echo   = norm (12); v.fb    = norm (13); v.mix   = norm (14); v.out  = norm (15);
+    v.tune   = norm (0);  v.speed  = norm (1);
+    v.comp   = norm (2);  v.dist   = norm (3);  v.crush = norm (4);  v.bits = norm (5);  v.rate = norm (6);
+    v.bass   = norm (7);  v.treble = norm (8);  v.reverb = norm (9); v.delay = norm (10);
+    v.echo   = norm (11); v.fb     = norm (12); v.mix   = norm (13); v.out  = norm (14);
 
     // SAMPLE RATE: the picture steps at a lower frame rate
     const float fps = 30.0f - 24.0f * v.rate;
@@ -228,15 +231,13 @@ void VocalBuddyEditor::renderMonster (juce::Graphics& g, double t, float s, cons
     const float tune = v.tune, speed = v.speed, bass = v.bass, treble = v.treble, outv = v.out;
     const float tt = (float) t;
 
-    const float sizeK = juce::jlimit (0.6f, 1.4f, 1.0f - 0.025f * v.pitch);   // high pitch = small, deep = big
-
     const float cx = 200.0f, bottom = 372.0f;
     const float hs = 1.0f - 0.85f * s;     // how tall he is (squish makes him flat)
     const float ws = 1.0f + 0.7f * s;      // and how wide
-    const float bob = std::sin (tt * (2.0f + 4.0f * speed)) * 4.0f * (1.0f - s) - v.pitch * 2.0f;
+    const float bob = std::sin (tt * (2.0f + 4.0f * speed)) * 4.0f * (1.0f - s);
 
-    const float bodyW = juce::jmin (370.0f, 165.0f * (1.0f + 0.35f * bass) * ws * (0.9f + 0.2f * outv) * sizeK);
-    const float bodyH = 235.0f * hs * (0.9f + 0.2f * outv) * sizeK;
+    const float bodyW = juce::jmin (370.0f, 165.0f * (1.0f + 0.35f * bass) * ws * (0.9f + 0.2f * outv));
+    const float bodyH = 235.0f * hs * (0.9f + 0.2f * outv);
     const float top = bottom - bodyH - bob;
     const juce::Rectangle<float> body (cx - bodyW / 2.0f, top, bodyW, bottom - top);
     const juce::Colour outline (0xff0d0018);
@@ -413,7 +414,7 @@ void VocalBuddyEditor::renderMonster (juce::Graphics& g, double t, float s, cons
     }
 }
 
-// Draws the monster picture to the screen and applies the effect looks:
+// Draws the monster picture with the effect looks:
 //  DELAY = purple ghost copies trailing behind him
 //  DISTORT = glitchy slices and a flash bar, CRUSH/BITS/RATE = chunky pixels
 //  DRY/WET = how solid he is
@@ -446,8 +447,6 @@ void VocalBuddyEditor::paintMonster (juce::Graphics& g, double t, float s, float
     // DISTORT: slices shift sideways, and a colour bar flashes
     if (v.dist > 0.03f)
     {
-        const float off = 0.0f;
-        (void) off;
         const int bands = 20;
         const int srcH = 400 / bands;
         const int dstH = (int) std::ceil (dest.getHeight() / (float) bands);
