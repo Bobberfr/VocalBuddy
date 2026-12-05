@@ -8,20 +8,20 @@ static const char* kNames[16] = { "TUNE", "SPEED", "COMPRESS", "DISTORT", "CRUSH
                                   "TREBLE", "REVERB", "DELAY", "ECHO TIME", "FEEDBACK", "DRY/WET", "OUTPUT", "BEAT GATE" };
 static const char* kTips[16] = {
     "AUTOTUNE: snaps your voice onto the notes of the Key/Scale you picked. 0 = off, 50 = fully on pitch, 100 = hard robot snap.",
-    "How fast the autotune snaps. Low = smooth. High = instant and robotic. Also speeds up the chains and arms.",
+    "How fast the autotune snaps. Low = smooth. High = instant and robotic. Also speeds up the arms.",
     "Evens out loud and quiet parts. Higher = the hydraulic press comes down. At 100 it crushes him into purple goo.",
-    "Overdrives the sound for grit. His flames flicker harder and his body glitches into slices.",
+    "Overdrives the sound for grit. His body glitches into slices.",
     "Blends in a pixelated, bitcrushed copy of your voice. He breaks into pixels.",
     "Lower = fewer steps in the sound, more gritty and lo-fi. Fewer colours on him.",
     "Lower = the sound loses high detail. The pixels get chunkier and the picture stutters.",
     "Boosts or cuts the low frequencies (below 150 Hz). Purple sound waves pulse out of the speakers and he crouches on hits.",
-    "Boosts or cuts the high frequencies (above 6 kHz). Embers fly off his flames.",
+    "Boosts or cuts the high frequencies (above 6 kHz). Embers fly off his mask.",
     "Adds a room or hall echo. Rings spread out from the chamber.",
     "Repeats your voice as echoes. Purple ghost copies of him spread out in every direction.",
     "How far apart the echoes are. With the DAW playing, echoes snap to note lengths.",
     "How many repeats you hear before they fade out.",
     "Blend between your original voice (0) and the effects (100).",
-    "Overall volume. Louder output = bigger flames and a wider open jaw.",
+    "Overall volume. Louder output = a brighter aura around him.",
     "Chops your vocal on the 1/16 beat grid, locked to the DAW tempo, so every chop lands on the beat. Changes the volume only, never the pitch."
 };
 static const juce::uint32 kColours[16] = {
@@ -281,7 +281,7 @@ void VocalBuddyEditor::paint (juce::Graphics& g)
 
     drawGoo (g, goo);
 
-    // head tilts with the note he hears (Tune) and nods on each beat
+    // his head tilts with the note he hears (Tune) and nods on each beat
     MonsterPose p;
     p.out = v.out;
     p.dist = v.dist;
@@ -321,7 +321,7 @@ void VocalBuddyEditor::paint (juce::Graphics& g)
 
     if (fade > 0.001f)
     {
-        // TREBLE: embers fly off his flames
+        // TREBLE: embers drift off the mask
         const int embers = (int) std::round (v.treble * 20.0f);
         for (int k = 0; k < embers; ++k)
         {
@@ -561,7 +561,7 @@ void VocalBuddyEditor::drawGoo (juce::Graphics& g, float goo)
         const float h1 = hash01 (seed), h2 = hash01 (seed + 1u), h3 = hash01 (seed + 2u);
         const float x = L.plateX0 + 8.0f + (float) i * (plateW - 16.0f) / 17.0f;
 
-        const float speed = 0.45f + 0.9f * h1;                       // cycles per second
+        const float speed = 0.45f + 0.9f * h1;
         const float phase = (float) std::fmod (t * speed + h2 * 7.0f, 1.0);
         const float maxLen = e * dropSpan * (0.2f + 0.5f * h3);
 
@@ -583,7 +583,6 @@ void VocalBuddyEditor::drawGoo (juce::Graphics& g, float goo)
                                                      juce::Colour (0xff4a0f80), x, plateBot + len, false));
             g.fillPath (stream);
 
-            // the bead at the tip, growing as the stream fills
             const float br = 2.5f + 3.0f * h1 * grow;
             g.setColour (juce::Colour (0xff9b3df5));
             g.fillEllipse (x - br, plateBot + len - br, br * 2.0f, br * 2.0f);
@@ -598,14 +597,12 @@ void VocalBuddyEditor::drawGoo (juce::Graphics& g, float goo)
             const float fallY = y0 + (L.floorY - y0) * gravity * f * f;
             const float br = 3.0f + 4.0f * h1;
 
-            // stretched drop shape as it accelerates
             const float stretch = 1.0f + 1.2f * f;
             g.setColour (juce::Colour (0xff9b3df5));
             g.fillEllipse (x - br, fallY - br * stretch, br * 2.0f, br * 2.0f * stretch);
             g.setColour (juce::Colours::white.withAlpha (0.5f));
             g.fillEllipse (x - br * 0.5f, fallY - br * stretch * 0.7f, br * 0.6f, br * 0.5f);
 
-            // the splash when it lands: little droplets arc out and fall back
             if (f > 0.95f)
             {
                 const float k = (f - 0.95f) / 0.05f;
@@ -680,7 +677,6 @@ void VocalBuddyEditor::renderMonster (juce::Graphics& g, double t, const Monster
     const juce::Colour purple (0xffa64dff), purpleDeep (0xff2a0850);
     const juce::Colour bone (0xffe2dbeb), boneDark (0xff9a92a8), boneShade (0xff5d5670);
     const juce::Colour steel (0xffa9afc2), outline (0xff06020a);
-    const juce::Colour fireHot (0xffff9a2e), fireCore (0xfffff3b0);
 
     // aura on each beat
     g.setColour (purple.withAlpha (0.06f + 0.2f * p.beat));
@@ -718,6 +714,47 @@ void VocalBuddyEditor::renderMonster (juce::Graphics& g, double t, const Monster
         g.fillRoundedRectangle (ankle.x - 25.0f, 438.0f, 52.0f, 30.0f, 8.0f);
         g.setColour (purple);
         g.fillRoundedRectangle (ankle.x - 27.0f, 462.0f, 56.0f, 8.0f, 3.0f);
+    }
+
+    // ---- SHEATHED SWORD on his back: a scabbard running diagonally behind him, with the hilt over his right shoulder ----
+    {
+        const juce::Point<float> top (280.0f, 118.0f), tip (138.0f, 386.0f);
+
+        juce::Path scab;
+        scab.startNewSubPath (top);
+        scab.lineTo (tip);
+        g.setColour (outline);
+        g.strokePath (scab, juce::PathStrokeType (22.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour (juce::Colour (0xff1d1530));
+        g.strokePath (scab, juce::PathStrokeType (16.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+        // purple binding bands along the scabbard
+        for (int k = 0; k < 3; ++k)
+        {
+            const float f = 0.35f + 0.2f * (float) k;
+            const float bx = top.x + (tip.x - top.x) * f;
+            const float by = top.y + (tip.y - top.y) * f;
+            g.setColour (purple.withAlpha (0.85f));
+            g.fillEllipse (bx - 11.0f, by - 3.0f, 22.0f, 6.0f);
+        }
+
+        // the grip and its crossguard, pointing up and to the right
+        const float gripX = 0.468f, gripY = -0.884f;     // unit vector along the hilt
+        const juce::Point<float> gripEnd (top.x + gripX * 34.0f, top.y + gripY * 34.0f);
+        juce::Path grip;
+        grip.startNewSubPath (top);
+        grip.lineTo (gripEnd);
+        g.setColour (outline);
+        g.strokePath (grip, juce::PathStrokeType (11.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour (juce::Colour (0xff2b1a40));
+        g.strokePath (grip, juce::PathStrokeType (7.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+        g.setColour (bone);
+        g.drawLine (top.x - 0.884f * 18.0f, top.y - 0.468f * 18.0f, top.x + 0.884f * 18.0f, top.y + 0.468f * 18.0f, 6.0f);
+        g.setColour (outline);
+        g.fillEllipse (gripEnd.x + gripX * 6.0f - 8.0f, gripEnd.y + gripY * 6.0f - 8.0f, 16.0f, 16.0f);
+        g.setColour (steel);
+        g.fillEllipse (gripEnd.x + gripX * 6.0f - 6.0f, gripEnd.y + gripY * 6.0f - 6.0f, 12.0f, 12.0f);
     }
 
     // ---- TORSO: leather jacket with lapels, zipper and pecs ----
@@ -789,7 +826,7 @@ void VocalBuddyEditor::renderMonster (juce::Graphics& g, double t, const Monster
     g.setColour (purple);
     g.fillRoundedRectangle (193.0f, 322.0f, 14.0f, 10.0f, 2.0f);
 
-    // ---- ARMS: tapered upper arms, forearms, bony hands and chains. SPEED makes them wave faster. ----
+    // ---- ARMS: tapered upper arms, forearms and bony hands. SPEED makes them wave faster. ----
     for (int side = -1; side <= 1; side += 2)
     {
         const float sd = (float) side;
@@ -818,7 +855,6 @@ void VocalBuddyEditor::renderMonster (juce::Graphics& g, double t, const Monster
         g.setColour (purple.withAlpha (0.7f));
         g.fillRect (wr.x - 16.0f, wr.y - 26.0f, 32.0f, 4.0f);
 
-        // bony hand: a palm and four splayed fingers along the forearm
         const float handAng = std::atan2 (wr.y - el.y, wr.x - el.x);
         juce::Path palm;
         palm.addEllipse (wr.x - 12.0f, wr.y - 11.0f, 24.0f, 22.0f);
@@ -838,36 +874,6 @@ void VocalBuddyEditor::renderMonster (juce::Graphics& g, double t, const Monster
             g.setColour (bone);
             g.drawLine (bx, by, ex, ey, 4.0f);
         }
-
-        // chain: a bezier curve from the wrist, with metal links
-        const float endX = 200.0f - sd * 70.0f + wave * 36.0f * amp;
-        const float endY = 440.0f + std::sin (tt * 2.0f + sd) * 6.0f;
-        const float c1x = wr.x + sd * 36.0f, c1y = wr.y + 80.0f;
-        const float c2x = endX - sd * 26.0f, c2y = endY - 70.0f;
-
-        auto bez = [=] (float s) -> juce::Point<float>
-        {
-            const float a = 1.0f - s;
-            return { a * a * a * wr.x + 3.0f * a * a * s * c1x + 3.0f * a * s * s * c2x + s * s * s * endX,
-                     a * a * a * wr.y + 3.0f * a * a * s * c1y + 3.0f * a * s * s * c2y + s * s * s * endY };
-        };
-
-        const juce::Colour linkCol = steel.interpolatedWith (purple, 0.25f + 0.6f * p.lock);
-        for (int k = 0; k < 16; ++k)
-        {
-            const float s0 = ((float) k + 0.5f) / 16.0f;
-            const auto pt = bez (s0);
-            const auto pt2 = bez (s0 + 0.02f);
-            const float ang = std::atan2 (pt2.y - pt.y, pt2.x - pt.x);
-
-            juce::Path link;
-            link.addEllipse (-7.0f, -4.5f, 14.0f, 9.0f);
-            link.applyTransform (juce::AffineTransform::rotation (ang).translated (pt.x, pt.y));
-            g.setColour (linkCol);
-            g.fillPath (link);
-            g.setColour (outline);
-            g.strokePath (link, juce::PathStrokeType (1.5f));
-        }
     }
 
     // ---- NECK ----
@@ -882,103 +888,75 @@ void VocalBuddyEditor::renderMonster (juce::Graphics& g, double t, const Monster
     g.setColour (outline);
     g.strokePath (neck, juce::PathStrokeType (2.5f));
 
-    // ---- HEAD: flames, skull, face. The whole head tilts with the note and nods on the beat. ----
+    // ---- HEAD: a hood and a sleek mask with glowing eye slits. The whole head tilts with the note and nods on the beat. ----
     g.saveState();
     g.addTransform (juce::AffineTransform::rotation (p.tilt, 200.0f, 130.0f));
 
-    // flames: two layers, purple to orange with a bright core. OUTPUT = taller, DISTORT = flicker.
-    const float fh = 30.0f + 50.0f * p.out + 25.0f * p.dist;
-    for (int layer = 0; layer < 2; ++layer)
+    // hood behind the mask
+    g.setColour (outline);
+    g.fillEllipse (146.0f, 62.0f, 108.0f, 118.0f);
+    g.setColour (leatherLo);
+    g.fillEllipse (150.0f, 66.0f, 100.0f, 110.0f);
+
+    // the mask: a smooth bone-white shell with a light falloff
+    juce::Path mask;
+    mask.startNewSubPath (200.0f, 66.0f);
+    mask.cubicTo (252.0f, 66.0f, 256.0f, 130.0f, 236.0f, 164.0f);
+    mask.quadraticTo (218.0f, 186.0f, 200.0f, 184.0f);
+    mask.quadraticTo (182.0f, 186.0f, 164.0f, 164.0f);
+    mask.cubicTo (144.0f, 130.0f, 148.0f, 66.0f, 200.0f, 66.0f);
+    mask.closeSubPath();
+
+    g.setGradientFill (juce::ColourGradient (bone.brighter (0.25f), 176.0f, 80.0f, boneShade, 224.0f, 184.0f, false));
+    g.fillPath (mask);
+    g.setColour (outline);
+    g.strokePath (mask, juce::PathStrokeType (3.0f));
+
+    // a centre ridge and a sheen across the forehead
+    g.setColour (boneShade.withAlpha (0.7f));
+    g.drawLine (200.0f, 82.0f, 200.0f, 172.0f, 2.0f);
+    g.setColour (juce::Colours::white.withAlpha (0.35f));
+    g.fillEllipse (170.0f, 80.0f, 34.0f, 12.0f);
+
+    // cheek vents
+    g.setColour (outline);
+    for (int side = -1; side <= 1; side += 2)
     {
-        const float wide = layer == 0 ? 1.0f : 0.55f;
-        for (int k = 0; k < 11; ++k)
+        for (int k = 0; k < 3; ++k)
         {
-            const float bx = 200.0f + (float) (k - 5) * 8.0f * wide;
-            const float wob = std::sin (tt * (7.0f + (float) k) + (float) k * 1.3f + (float) layer) * (5.0f + 10.0f * p.dist);
-            const float h = fh * wide * (0.55f + 0.45f * (0.5f + 0.5f * std::sin (tt * (4.0f + 1.3f * (float) k) + (float) k)));
-
-            juce::Path f;
-            f.startNewSubPath (bx - 11.0f * wide, 84.0f);
-            f.quadraticTo (bx - 16.0f * wide, 84.0f - h * 0.5f, bx + wob * wide, 84.0f - h);
-            f.quadraticTo (bx + 16.0f * wide, 84.0f - h * 0.5f, bx + 11.0f * wide, 84.0f);
-            f.closeSubPath();
-
-            if (layer == 0)
-                g.setGradientFill (juce::ColourGradient (purple, bx, 84.0f - h, fireHot, bx, 84.0f, false));
-            else
-                g.setGradientFill (juce::ColourGradient (fireCore.withAlpha (0.9f), bx, 84.0f - h, fireHot, bx, 84.0f, false));
-            g.fillPath (f);
+            const float vx = 200.0f + (float) side * 26.0f;
+            const float vy = 148.0f + (float) k * 8.0f;
+            g.drawLine (vx - 6.0f, vy, vx + 6.0f, vy, 2.0f);
         }
     }
 
-    // skull
-    g.setGradientFill (juce::ColourGradient (bone.brighter (0.2f), 170.0f, 70.0f, boneShade, 226.0f, 178.0f, false));
-    g.fillEllipse (152.0f, 70.0f, 96.0f, 104.0f);
-
-    g.setColour (boneShade.withAlpha (0.45f));
-    g.fillEllipse (160.0f, 128.0f, 34.0f, 24.0f);
-    g.fillEllipse (206.0f, 128.0f, 34.0f, 24.0f);
-    g.fillEllipse (152.0f, 98.0f, 16.0f, 36.0f);
-    g.fillEllipse (232.0f, 98.0f, 16.0f, 36.0f);
-
-    // the dark gap under the skull, and the jaw (drops with OUTPUT)
-    const float jaw = 8.0f * p.out;
-    g.setColour (outline);
-    g.fillRoundedRectangle (176.0f, 150.0f, 48.0f, 10.0f + jaw * 1.5f, 4.0f);
-
-    const juce::Rectangle<float> jawR (168.0f, 152.0f + jaw * 0.6f, 64.0f, 32.0f);
-    g.setColour (bone);
-    g.fillRoundedRectangle (jawR, 14.0f);
-    g.setColour (outline);
-    g.drawRoundedRectangle (jawR, 14.0f, 3.0f);
-
-    for (int k = 0; k < 6; ++k)
-    {
-        g.setColour (boneDark);
-        g.fillRoundedRectangle (174.0f + (float) k * 9.0f, jawR.getY() + 2.0f, 6.0f, 9.0f, 1.5f);
-    }
-
-    juce::Path brow;
-    brow.startNewSubPath (166.0f, 112.0f);
-    brow.quadraticTo (200.0f, 102.0f, 234.0f, 112.0f);
-    g.setColour (outline);
-    g.strokePath (brow, juce::PathStrokeType (6.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-
-    // eye sockets with purple glow. TUNE locks the pupils into squares.
+    // eye slits with purple glow. TUNE locks the glow into squares.
     for (int side = -1; side <= 1; side += 2)
     {
         const float ex = 200.0f + (float) side * 22.0f, ey = 124.0f;
-        g.setColour (outline);
-        g.fillEllipse (ex - 18.0f, ey - 15.0f, 36.0f, 30.0f);
 
         if (p.xEyes)
         {
-            g.setColour (purple);
+            g.setColour (outline);
             g.drawLine (ex - 7.0f, ey - 7.0f, ex + 7.0f, ey + 7.0f, 3.0f);
             g.drawLine (ex - 7.0f, ey + 7.0f, ex + 7.0f, ey - 7.0f, 3.0f);
             continue;
         }
 
-        const float wx = p.wander * 4.0f;
-        g.setGradientFill (juce::ColourGradient (purple.withAlpha (0.95f), ex + wx, ey,
+        g.setColour (outline);
+        g.fillEllipse (ex - 18.0f, ey - 8.0f, 36.0f, 16.0f);
+
+        const float wx = p.wander * 3.0f;
+        g.setGradientFill (juce::ColourGradient (purple.withAlpha (0.98f), ex + wx, ey,
                                                  purpleDeep.withAlpha (0.0f), ex + wx + 20.0f, ey, true));
-        g.fillEllipse (ex - 16.0f, ey - 13.0f, 32.0f, 26.0f);
+        g.fillEllipse (ex - 15.0f, ey - 5.0f, 30.0f, 10.0f);
 
-        g.setColour (juce::Colours::white);
+        g.setColour (juce::Colours::white.withAlpha (0.9f));
         if (p.lock > 0.5f)
-            g.fillRect (ex + wx - 3.0f, ey - 4.0f, 6.0f, 8.0f);
+            g.fillRect (ex + wx - 2.0f, ey - 3.0f, 4.0f, 6.0f);
         else
-            g.fillEllipse (ex + wx - 3.0f, ey - 3.0f, 6.0f, 6.0f);
+            g.fillEllipse (ex + wx - 2.0f, ey - 2.0f, 4.0f, 4.0f);
     }
-
-    juce::Path nose;
-    nose.startNewSubPath (200.0f, 142.0f);
-    nose.lineTo (193.0f, 156.0f);
-    nose.lineTo (200.0f, 160.0f);
-    nose.lineTo (207.0f, 156.0f);
-    nose.closeSubPath();
-    g.setColour (outline);
-    g.fillPath (nose);
 
     g.restoreState();
 }
