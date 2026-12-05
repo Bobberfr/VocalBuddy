@@ -432,6 +432,17 @@ void VocalBuddyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     const float echo01   = get ("echotime") / 100.0f;
     const float fb       = get ("feedback") / 100.0f * 0.85f;
 
+    if (auto* ph = getPlayHead())
+    {
+        if (auto pos = ph->getPosition())
+        {
+            if (auto bpm = pos->getBpm())
+                bpmNow.store ((float) *bpm);
+            if (auto ppq = pos->getPpqPosition())
+                beatPos.store ((float) (*ppq - std::floor (*ppq)));
+        }
+    }
+
     dryBuffer.setSize (2, n, false, false, true);
 
     runAutoTune (buffer, get ("tune"), get ("speed"),
@@ -513,7 +524,16 @@ void VocalBuddyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     // Delay: echoes that repeat the sound, fed back into the delay line
     if (dlSize > 1 && delayMix > 0.001f)
     {
-        const int dSamp = juce::jlimit (1, dlSize - 1, (int) ((50.0f + 750.0f * echo01) * 0.001f * (float) sampleRate));
+        float delayMs = 50.0f + 750.0f * echo01;
+        const float bpm = bpmNow.load();
+        if (bpm > 20.0f)
+        {
+            // echo lands on a musical length (in quarter notes): 1/8, dotted 1/8, 1/4, dotted 1/4, 1/2
+            static const float kDivs[5] = { 0.5f, 0.75f, 1.0f, 1.5f, 2.0f };
+            const int idx = juce::jlimit (0, 4, (int) std::round (echo01 * 4.0f));
+            delayMs = 60000.0f / bpm * kDivs[idx];
+        }
+        const int dSamp = juce::jlimit (1, dlSize - 1, (int) (delayMs * 0.001f * (float) sampleRate));
 
         for (int i = 0; i < n; ++i)
         {

@@ -50,6 +50,15 @@ struct MonsterVals
     float delay = 0.0f, echo = 0.4f, fb = 0.4f, mix = 1.0f, out = 0.5f;
 };
 
+// Values the humanoid monster needs each frame
+struct MonsterPose
+{
+    float out = 0.5f, dist = 0.0f, tune = 0.0f, speed = 0.4f;
+    float bass = 0.5f, treble = 0.5f, beat = 0.0f;
+    float lock = 0.0f, wander = 0.0f;
+    bool  xEyes = false;
+};
+
 class VocalBuddyEditor : public juce::AudioProcessorEditor,
                          private juce::Timer
 {
@@ -64,8 +73,12 @@ private:
     void timerCallback() override { ++frameCount; repaint(); }
 
     float norm (int i) const;
-    void renderMonster (juce::Graphics& g, double t, float squish, const MonsterVals& v);
-    void paintMonster  (juce::Graphics& g, double t, float squish, float goo, const MonsterVals& v);
+    void renderMonster (juce::Graphics& g, double t, const MonsterPose& p);
+    void paintMonster  (juce::Graphics& g, juce::Rectangle<float> dest, double t,
+                        const MonsterPose& p, float goo, const MonsterVals& v);
+    void drawChamber   (juce::Graphics& g, juce::Rectangle<float> area, float s, float beat,
+                        float bass, float treble, double t);
+    void drawPress     (juce::Graphics& g, juce::Rectangle<float> area, float bottomY, float s);
     void drawGoo       (juce::Graphics& g, float goo);
 
     struct Knob

@@ -37,6 +37,8 @@ public:
     // read by the editor for the note display and the level bars
     std::atomic<float> detectedMidi { -1.0f };
     std::atomic<float> outLevel { 0.0f };
+    std::atomic<float> bpmNow { 0.0f };    // tempo from the DAW (0 = unknown)
+    std::atomic<float> beatPos { 0.0f };   // position within the current beat, 0..1
 
     static juce::StringArray getPresetNames();
     void applyPreset (int index);
