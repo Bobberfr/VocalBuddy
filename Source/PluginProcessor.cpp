@@ -51,6 +51,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout VocalBuddyProcessor::createL
     add ("output",   "Output",     50.0f);
     add ("groove",   "Beat Gate",   0.0f);
 
+    // AUTOPITCH (second autotune)
+    add ("ap_strength", "Autopitch Strength", 50.0f);
+    add ("ap_speed",    "Autopitch Speed",    40.0f);
+    add ("ap_mix",      "Autopitch Mix",     100.0f);
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { "ap_on", 1 }, "Autopitch On", false));
+
     layout.add (std::make_unique<AudioParameterChoice> (
         ParameterID { "key", 1 }, "Key",
         StringArray { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 0));
@@ -105,8 +111,9 @@ void VocalBuddyProcessor::prepareToPlay (double sr, int samplesPerBlock)
     shiftSemis = 0.0f;
     voicedMix = 0.0f;
 
+    autoPitch.prepare (sr);
     latency = (int) std::round (0.030 * sr);
-    setLatencySamples (latency);
+    setLatencySamples (latency + autoPitch.latencySamples());
 
     distSmooth.reset (sr, 0.03);
     mixSmooth.reset (sr, 0.03);
@@ -449,6 +456,12 @@ void VocalBuddyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     runAutoTune (buffer, get ("tune"), get ("speed"),
                  juce::jlimit (0, 11, (int) get ("key")),
                  juce::jlimit (0, 7, (int) get ("scale")));
+
+    // AUTOPITCH: the second, independent correction (runs after the original autotune)
+    autoPitch.process (buffer, get ("ap_strength") / 100.0f, get ("ap_speed"),
+                       on ("ap_on") ? get ("ap_mix") / 100.0f : 0.0f,
+                       juce::jlimit (0, 11, (int) get ("key")),
+                       juce::jlimit (0, 7, (int) get ("scale")));
 
     // BEAT GATE: chops the voice on the 1/16 grid, locked to the DAW tempo.
     // It runs after the autotune and only changes the volume, never the pitch.

@@ -1,5 +1,6 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
+#include "AutoPitch.h"
 #include <vector>
 #include <atomic>
 
@@ -33,6 +34,9 @@ public:
     void setStateInformation (const void* data, int sizeInBytes) override;
 
     juce::AudioProcessorValueTreeState apvts;
+
+    // the second autotune (AUTOPITCH), separate from the original
+    AutoPitch autoPitch;
 
     // read by the editor for the note display and the level bars
     std::atomic<float> detectedMidi { -1.0f };

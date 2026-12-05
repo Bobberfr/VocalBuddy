@@ -74,6 +74,7 @@ private:
 
     float norm (int i) const;
     void buildBackdrop();
+    void drawAutoPitchPanel (juce::Graphics& g);
     void renderMonster (juce::Graphics& g, double t, const MonsterPose& p);
     void paintMonster  (juce::Graphics& g, juce::Rectangle<float> dest, double t,
                         const MonsterPose& p, float goo, const MonsterVals& v);
@@ -98,7 +99,17 @@ private:
     Knob knobs[kNum];
     juce::Rectangle<int> stage, panelL, panelR;
     juce::Image monsterImg;
-    juce::Image backdrop;          // cached static background (grid, glow, vignette, scanlines)
+    juce::Image backdrop;
+
+    // AUTOPITCH controls and its scrolling pitch trace
+    juce::Slider apKnobs[3];
+    juce::Label apLabels[3];
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> apAtt[3];
+    juce::ToggleButton apOnBtn;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> apOnAtt;
+    std::array<float, 120> apTrace {};
+    std::array<float, 120> apTraceTarget {};
+    int apTraceHead = 0;          // cached static background (grid, glow, vignette, scanlines)
     int frameCount = 0;
     float smoothLow = 0.0f, smoothHigh = 0.0f, smoothLevel = 0.0f;
 

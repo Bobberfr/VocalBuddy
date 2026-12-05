@@ -8,14 +8,14 @@ static const char* kNames[16] = { "TUNE", "SPEED", "COMPRESS", "DISTORT", "CRUSH
                                   "TREBLE", "REVERB", "DELAY", "ECHO TIME", "FEEDBACK", "DRY/WET", "OUTPUT", "BEAT GATE" };
 static const char* kTips[16] = {
     "AUTOTUNE: snaps your voice onto the notes of the Key/Scale you picked. 0 = off, 50 = fully on pitch, 100 = hard robot snap.",
-    "How fast the autotune snaps. Low = smooth. High = instant and robotic. Also speeds up the arms.",
+    "How fast the autotune snaps. Low = smooth. High = instant and robotic. Also speeds up his arms.",
     "Evens out loud and quiet parts. Higher = the hydraulic press comes down. At 100 it crushes him into purple goo.",
     "Overdrives the sound for grit. His body glitches into slices.",
     "Blends in a pixelated, bitcrushed copy of your voice. He breaks into pixels.",
     "Lower = fewer steps in the sound, more gritty and lo-fi. Fewer colours on him.",
     "Lower = the sound loses high detail. The pixels get chunkier and the picture stutters.",
     "Boosts or cuts the low frequencies (below 150 Hz). Purple sound waves pulse out of the speakers and he crouches on hits.",
-    "Boosts or cuts the high frequencies (above 6 kHz). Embers fly off his mask.",
+    "Boosts or cuts the high frequencies (above 6 kHz). Pink waves and sparks fly off the press.",
     "Adds a room or hall echo. Rings spread out from the chamber.",
     "Repeats your voice as echoes. Purple ghost copies of him spread out in every direction.",
     "How far apart the echoes are. With the DAW playing, echoes snap to note lengths.",
@@ -46,7 +46,7 @@ static float smooth01 (float x)
     return x * x * (3.0f - 2.0f * x);
 }
 
-// Shared layout: the plate the monster stands on, the floor, and the plate's width
+// Shared layout: the plate he stands on, the floor, and the plate's width
 struct Layout
 {
     float plateTop, floorY, plateX0, plateX1;
@@ -134,7 +134,46 @@ VocalBuddyEditor::VocalBuddyEditor (VocalBuddyProcessor& p)
         }
     };
 
-    setSize (1120, 560);
+    // AUTOPITCH knobs (uses the Key and Scale above)
+    const char* apIds[3]   = { "ap_strength", "ap_speed", "ap_mix" };
+    const char* apNames[3] = { "AUTOPITCH", "RETUNE SPEED", "AP MIX" };
+    const juce::uint32 apCol[3] = { 0xff69f0ae, 0xff00e5ff, 0xffe1bee7 };
+    const char* apTips[3] = {
+        "AUTOPITCH: how strongly the voice is pulled onto the notes of your Key and Scale. Low = gentle, high = locked on.",
+        "How fast AUTOPITCH glides to each note. Slow = natural and musical, fast = a quicker, more obvious snap.",
+        "Blend between the voice without AUTOPITCH (0) and with it (100)."
+    };
+
+    for (int i = 0; i < 3; ++i)
+    {
+        auto& s = apKnobs[i];
+        s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        s.setRotaryParameters (juce::MathConstants<float>::pi * 1.2f, juce::MathConstants<float>::pi * 2.8f, true);
+        s.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 56, 18);
+        s.setNumDecimalPlacesToDisplay (0);
+        s.setColour (juce::Slider::rotarySliderFillColourId, juce::Colour (apCol[i]));
+        s.setColour (juce::Slider::textBoxTextColourId, juce::Colours::white);
+        s.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+        s.setTooltip (apTips[i]);
+        addAndMakeVisible (s);
+
+        apLabels[i].setText (apNames[i], juce::dontSendNotification);
+        apLabels[i].setJustificationType (juce::Justification::centred);
+        apLabels[i].setColour (juce::Label::textColourId, juce::Colour (apCol[i]));
+        apLabels[i].setTooltip (apTips[i]);
+        addAndMakeVisible (apLabels[i]);
+
+        apAtt[i] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, apIds[i], s);
+    }
+
+    apOnBtn.setButtonText ("AUTOPITCH ON");
+    apOnBtn.setColour (juce::ToggleButton::textColourId, juce::Colour (0xff69f0ae));
+    apOnBtn.setColour (juce::ToggleButton::tickColourId, juce::Colour (0xff69f0ae));
+    apOnBtn.setTooltip ("Turns AUTOPITCH on or off. Off leaves the voice unchanged by it.");
+    addAndMakeVisible (apOnBtn);
+    apOnAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "ap_on", apOnBtn);
+
+    setSize (1120, 640);
     startTimerHz (30);
 }
 
@@ -174,11 +213,20 @@ void VocalBuddyEditor::resized()
         knobs[i].slider.setBounds (cell);
     }
 
+    // AUTOPITCH strip under the main panels
+    apOnBtn.setBounds (16, 572, 170, 26);
+    for (int i = 0; i < 3; ++i)
+    {
+        auto cell = juce::Rectangle<int> (200 + i * 170, 538, 166, 96);
+        apLabels[i].setBounds (cell.removeFromTop (16));
+        apKnobs[i].setBounds (cell);
+    }
+
     // the static backdrop depends on the size, so rebuild it next paint
     backdrop = juce::Image();
 }
 
-// Draws everything that never moves once, so paint() doesn't redraw it every frame
+// Everything that never moves is drawn once here, so paint() stays light
 void VocalBuddyEditor::buildBackdrop()
 {
     const int w = getWidth(), h = getHeight();
@@ -186,12 +234,14 @@ void VocalBuddyEditor::buildBackdrop()
     juce::Graphics g (backdrop);
     const auto sF = stage.toFloat();
 
+    // base gradient: deep violet in the middle, black at the edges
     juce::ColourGradient bg (juce::Colour (0xff2c0850), sF.getCentreX(), sF.getCentreY(),
                              juce::Colour (0xff030006), 0.0f, 0.0f, true);
     g.setGradientFill (bg);
     g.fillAll();
 
-    g.setColour (juce::Colour (0x12ffffff));
+    // a soft perspective floor grid
+    g.setColour (juce::Colour (0x14c070ff));
     for (int i = 0; i <= 12; ++i)
     {
         const float x = sF.getX() + sF.getWidth() * (float) i / 12.0f;
@@ -203,14 +253,20 @@ void VocalBuddyEditor::buildBackdrop()
         g.drawLine (sF.getX(), y, sF.getRight(), y, 1.0f);
     }
 
+    // scanlines
     g.setColour (juce::Colour (0x0a000000));
     for (float y = sF.getY(); y < sF.getBottom(); y += 4.0f)
         g.fillRect (sF.getX(), y, sF.getWidth(), 2.0f);
 
+    // vignette
     juce::ColourGradient vig (juce::Colours::transparentBlack, sF.getCentreX(), sF.getCentreY(),
                               juce::Colour (0xaa000000), sF.getX(), sF.getY(), true);
     g.setGradientFill (vig);
     g.fillRect (sF);
+
+    // the stage frame with a faint glow
+    g.setColour (juce::Colour (0xff7a2cc0).withAlpha (0.5f));
+    g.drawRoundedRectangle (sF.reduced (1.0f), 14.0f, 2.0f);
 }
 
 // ======================= PAINT =======================
@@ -218,6 +274,7 @@ void VocalBuddyEditor::buildBackdrop()
 void VocalBuddyEditor::paint (juce::Graphics& g)
 {
     const double t = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    const float tt = (float) t;
 
     MonsterVals v;
     v.tune  = norm (0);  v.speed  = norm (1);
@@ -236,12 +293,12 @@ void VocalBuddyEditor::paint (juce::Graphics& g)
 
     // BEAT: the DAW's tempo when playing, otherwise a steady 120 BPM
     const bool hasTempo = proc.bpmNow.load() > 20.0f;
-    float beatFrac = hasTempo ? proc.beatPos.load() : (float) std::fmod (t * 2.0, 1.0);
+    const float beatFrac = hasTempo ? proc.beatPos.load() : (float) std::fmod (t * 2.0, 1.0);
     const float beat = std::pow (1.0f - beatFrac, 3.0f);
     const float sixteenth = hasTempo ? (float) std::fmod ((double) beatFrac * 4.0, 1.0)
                                      : (float) std::fmod (t * 8.0, 1.0);
 
-    // frequency content of the output, smoothed so the waves don't flicker
+    // frequency content of the output, smoothed so the visuals don't flicker
     smoothLow   += 0.2f * (proc.bandLow.load()  - smoothLow);
     smoothHigh  += 0.2f * (proc.bandHigh.load() - smoothHigh);
     smoothLevel += 0.2f * (proc.outLevel.load() - smoothLevel);
@@ -254,6 +311,24 @@ void VocalBuddyEditor::paint (juce::Graphics& g)
     const auto sF = stage.toFloat();
     const float cx = sF.getCentreX();
     const Layout L = makeLayout (sF);
+
+    // drifting stars in the background, twinkling with the beat
+    for (int k = 0; k < 70; ++k)
+    {
+        const float x = sF.getX() + hash01 ((juce::uint32) (k * 3 + 1)) * sF.getWidth();
+        const float y = sF.getY() + std::fmod (hash01 ((juce::uint32) (k * 3 + 2)) * sF.getHeight() + tt * (6.0f + 10.0f * hash01 ((juce::uint32) k)), sF.getHeight());
+        const float r = 0.8f + 1.4f * hash01 ((juce::uint32) (k + 90));
+        g.setColour (juce::Colours::white.withAlpha (0.10f + 0.25f * beat * hash01 ((juce::uint32) (k + 7))));
+        g.fillEllipse (x, y, r * 2.0f, r * 2.0f);
+    }
+
+    // a soft purple glow that breathes with the beat
+    {
+        juce::ColourGradient glow (juce::Colour (0xff9b3df5).withAlpha (0.10f + 0.12f * beat), cx, sF.getCentreY() + 40.0f,
+                                   juce::Colours::transparentBlack, cx, sF.getY(), true);
+        g.setGradientFill (glow);
+        g.fillRect (sF);
+    }
 
     drawChamber (g, sF, s, beat, v.bass, v.treble, t, highRatio, smoothLevel);
 
@@ -269,7 +344,7 @@ void VocalBuddyEditor::paint (juce::Graphics& g)
         }
     }
 
-    // the monster stands on the plate. Bass hits make him crouch; the beat bounces him.
+    // he stands on the plate. Bass hits make him crouch, and the beat bounces him.
     const float crouch = v.bass * beat * 0.07f;
     const float fullH = sF.getHeight() * 0.68f, fullW = fullH * 0.8f;
     const juce::Rectangle<float> full (cx - fullW * 0.5f, L.plateTop + 0.072f * fullH - fullH, fullW, fullH);
@@ -305,6 +380,21 @@ void VocalBuddyEditor::paint (juce::Graphics& g)
     const float pressBottom = restBottom + (L.plateTop - restBottom) * smooth01 ((s - 0.05f) / 0.95f);
     drawPress (g, sF, pressBottom, s);
 
+    // IMPACT: sparks fly off the plate when the press lands hard
+    const float impact = smooth01 ((pressBottom - (L.plateTop - 10.0f)) / 10.0f + 1.0f) * smooth01 ((s - 0.85f) / 0.15f);
+    if (impact > 0.02f)
+    {
+        for (int k = 0; k < 18; ++k)
+        {
+            const float ph = (float) std::fmod (tt * 1.6f + hash01 ((juce::uint32) (k * 11 + 3)), 1.0f);
+            const float dir = (hash01 ((juce::uint32) (k * 11 + 5)) - 0.5f) * 2.0f;
+            const float x = cx + dir * (30.0f + 150.0f * ph);
+            const float y = L.plateTop - 8.0f - 60.0f * std::sin (ph * 3.14159f) * hash01 ((juce::uint32) (k + 40));
+            g.setColour (juce::Colour (0xffffd23f).withAlpha ((1.0f - ph) * impact));
+            g.fillEllipse (x - 1.5f, y - 1.5f, 3.0f, 3.0f);
+        }
+    }
+
     // BEAT GATE: the chamber strobes dark on the off-part of each 1/16 when the gate is on
     if (v.gate > 0.01f)
     {
@@ -313,7 +403,6 @@ void VocalBuddyEditor::paint (juce::Graphics& g)
         g.setColour (juce::Colour (0xff000000).withAlpha (closed ? 0.55f * v.gate : 0.0f));
         g.fillRoundedRectangle (chamber, 12.0f);
 
-        // a little 1/16 marker bar along the bottom of the stage
         const float px = sF.getX() + 20.0f + sixteenth * (sF.getWidth() - 40.0f);
         g.setColour (juce::Colour (kColours[15]).withAlpha (0.8f * v.gate));
         g.fillRect (px - 2.0f, sF.getBottom() - 6.0f, 4.0f, 6.0f);
@@ -321,7 +410,7 @@ void VocalBuddyEditor::paint (juce::Graphics& g)
 
     if (fade > 0.001f)
     {
-        // TREBLE: embers drift off the mask
+        // TREBLE: embers drift up off the head
         const int embers = (int) std::round (v.treble * 20.0f);
         for (int k = 0; k < embers; ++k)
         {
@@ -338,12 +427,43 @@ void VocalBuddyEditor::paint (juce::Graphics& g)
         for (int k = 0; k < notes; ++k)
         {
             const float ph = (float) std::fmod (t * 0.5 + k / (double) juce::jmax (1, notes), 1.0);
-            const float nx = dest.getCentreX() + (k % 2 ? -1.0f : 1.0f) * (120.0f + 20.0f * std::sin ((float) t * 3.0f + k));
+            const float nx = dest.getCentreX() + (k % 2 ? -1.0f : 1.0f) * (120.0f + 20.0f * std::sin (tt * 3.0f + k));
             const float ny = flameTop + 60.0f - ph * 200.0f;
             g.setColour (juce::Colour (kColours[0]).withAlpha ((1.0f - ph) * v.tune * fade));
             g.fillEllipse (nx - 6.0f, ny - 5.0f, 12.0f, 10.0f);
             g.drawLine (nx + 5.0f, ny, nx + 5.0f, ny - 22.0f, 2.0f);
         }
+    }
+
+    // LEVEL: output meter along the right edge of the stage
+    {
+        const float lvl = juce::jlimit (0.0f, 1.0f, smoothLevel * 2.5f);
+        const juce::Rectangle<float> meter (sF.getRight() - 14.0f, sF.getY() + 40.0f, 8.0f, sF.getHeight() - 80.0f);
+        g.setColour (juce::Colour (0xff120820));
+        g.fillRoundedRectangle (meter, 4.0f);
+        const float h = meter.getHeight() * lvl;
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xffff4fa0), meter.getX(), meter.getY(),
+                                                 juce::Colour (0xffa64dff), meter.getX(), meter.getBottom(), false));
+        g.fillRoundedRectangle (meter.getX(), meter.getBottom() - h, meter.getWidth(), h, 4.0f);
+    }
+
+    // BAND: low and high energy bars, so you can see which part of the sound is loud
+    {
+        const float lowB = juce::jlimit (0.0f, 1.0f, smoothLow * 6.0f);
+        const float highB = juce::jlimit (0.0f, 1.0f, smoothHigh * 6.0f);
+        const float bx = sF.getRight() - 56.0f, by = sF.getY() + 40.0f, bh = 90.0f;
+        g.setColour (juce::Colour (0xff120820));
+        g.fillRoundedRectangle (bx - 4.0f, by - 4.0f, 40.0f, bh + 8.0f, 5.0f);
+
+        g.setColour (juce::Colour (0xffa64dff));
+        g.fillRoundedRectangle (bx, by + bh * (1.0f - lowB), 12.0f, bh * lowB, 2.0f);
+        g.setColour (juce::Colour (0xffff4fa0));
+        g.fillRoundedRectangle (bx + 16.0f, by + bh * (1.0f - highB), 12.0f, bh * highB, 2.0f);
+
+        g.setColour (juce::Colour (0xffe0aaff).withAlpha (0.7f));
+        g.setFont (juce::FontOptions (9.0f));
+        g.drawText ("LO", (int) bx - 2, (int) (by + bh + 4.0f), 16, 12, juce::Justification::centred);
+        g.drawText ("HI", (int) (bx + 14.0f), (int) (by + bh + 4.0f), 16, 12, juce::Justification::centred);
     }
 
     // live note readout from the pitch detector
@@ -361,6 +481,8 @@ void VocalBuddyEditor::paint (juce::Graphics& g)
     g.setColour (juce::Colour (0xffe0aaff));
     g.setFont (juce::FontOptions (24.0f));
     g.drawText ("VOCAL BUDDY", 0, 10, getWidth(), 30, juce::Justification::centred);
+
+    drawAutoPitchPanel (g);
 }
 
 // ======================= LAB CHAMBER =======================
@@ -372,8 +494,9 @@ void VocalBuddyEditor::drawChamber (juce::Graphics& g, juce::Rectangle<float> ar
     const Layout L = makeLayout (area);
     const juce::Rectangle<float> chamber (cx - 170.0f, area.getY() + 26.0f, 340.0f, L.floorY - area.getY() - 26.0f);
 
-    // glass tube, flashing purple on each beat
-    g.setColour (juce::Colour (0xff0c0a16).withAlpha (0.85f));
+    // glass tube: a gradient so it reads as thick glass, flashing purple on each beat
+    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff1a1430).withAlpha (0.9f), chamber.getCentreX(), chamber.getY(),
+                                             juce::Colour (0xff07050d).withAlpha (0.9f), chamber.getCentreX(), chamber.getBottom(), false));
     g.fillRoundedRectangle (chamber, 12.0f);
     g.setColour (juce::Colour (0xff7a2cc0).withAlpha (0.08f + 0.30f * beat));
     g.fillRoundedRectangle (chamber, 12.0f);
@@ -428,7 +551,8 @@ void VocalBuddyEditor::drawChamber (juce::Graphics& g, juce::Rectangle<float> ar
         const float sx = cx + (float) side * 232.0f;
         const float sy = area.getCentreY() - 60.0f;
         const juce::Rectangle<float> box (sx - 42.0f, sy, 84.0f, 120.0f);
-        g.setColour (juce::Colour (0xff0d0d16));
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff1a1a28), box.getCentreX(), box.getY(),
+                                                 juce::Colour (0xff08080f), box.getCentreX(), box.getBottom(), false));
         g.fillRoundedRectangle (box, 10.0f);
         g.setColour (juce::Colour (0xff2c2c3e));
         g.drawRoundedRectangle (box, 10.0f, 2.0f);
@@ -488,7 +612,7 @@ void VocalBuddyEditor::drawChamber (juce::Graphics& g, juce::Rectangle<float> ar
                 juce::Justification::centredLeft);
 }
 
-// The hydraulic press: a shaft and a hazard-striped bar. bottomY is the bar's bottom edge.
+// The hydraulic press: a shaft with a piston rod and a hazard-striped bar. bottomY is the bar's bottom edge.
 void VocalBuddyEditor::drawPress (juce::Graphics& g, juce::Rectangle<float> area, float bottomY, float s)
 {
     const float cx = area.getCentreX();
@@ -497,10 +621,17 @@ void VocalBuddyEditor::drawPress (juce::Graphics& g, juce::Rectangle<float> area
 
     if (bar.getY() > shaftTop)
     {
-        g.setColour (juce::Colour (0xff3a3a4e));
-        g.fillRect (cx - 10.0f, shaftTop, 20.0f, bar.getY() - shaftTop);
-        g.setColour (juce::Colour (0xff5a5a72));
+        // the housing and the piston rod
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff50506a), cx - 10.0f, shaftTop,
+                                                 juce::Colour (0xff2a2a3c), cx + 10.0f, shaftTop, false));
+        g.fillRect (cx - 12.0f, shaftTop, 24.0f, bar.getY() - shaftTop);
+        g.setColour (juce::Colour (0xff8a8aa8));
         g.fillRect (cx - 3.0f, shaftTop, 3.0f, bar.getY() - shaftTop);
+
+        // rivets on the housing
+        g.setColour (juce::Colour (0xff9a9ab8));
+        for (float y = shaftTop + 10.0f; y < bar.getY() - 6.0f; y += 22.0f)
+            g.fillEllipse (cx - 9.0f, y, 3.0f, 3.0f);
     }
 
     g.setColour (juce::Colour (0xffffd23f));
@@ -666,6 +797,82 @@ void VocalBuddyEditor::drawGoo (juce::Graphics& g, float goo)
     }
 }
 
+// ======================= AUTOPITCH PANEL =======================
+
+// Shows the pitch the voice is at (cyan) and the note AUTOPITCH is pulling it to (green), scrolling over time
+void VocalBuddyEditor::drawAutoPitchPanel (juce::Graphics& g)
+{
+    const float det = proc.autoPitch.detectedMidi.load();
+    const float tgt = proc.autoPitch.targetMidi.load();
+    apTrace[(size_t) apTraceHead] = det;
+    apTraceTarget[(size_t) apTraceHead] = tgt;
+    apTraceHead = (apTraceHead + 1) % (int) apTrace.size();
+
+    // panel behind the AUTOPITCH knobs
+    g.setColour (juce::Colour (0xff08080e));
+    g.fillRoundedRectangle (190.0f, 534.0f, 512.0f, 102.0f, 12.0f);
+    g.setColour (juce::Colour (0xff1f5a3f));
+    g.drawRoundedRectangle (190.0f, 534.0f, 512.0f, 102.0f, 12.0f, 1.2f);
+
+    // trace panel
+    const auto tr = juce::Rectangle<float> (710.0f, 540.0f, 394.0f, 94.0f);
+    g.setColour (juce::Colour (0xff08080e));
+    g.fillRoundedRectangle (tr, 10.0f);
+    g.setColour (juce::Colour (0xff1f5a3f));
+    g.drawRoundedRectangle (tr, 10.0f, 1.2f);
+
+    const int N = (int) apTrace.size();
+    auto yOf = [&tr] (float m)
+    {
+        const float frac = (juce::jlimit (48.0f, 84.0f, m) - 48.0f) / 36.0f;
+        return tr.getBottom() - 6.0f - frac * (tr.getHeight() - 12.0f);
+    };
+
+    juce::Path tPath, dPath;
+    bool tOpen = false, dOpen = false;
+
+    for (int i = 0; i < N; ++i)
+    {
+        const int idx = (apTraceHead + i) % N;
+        const float x = tr.getX() + (float) i / (float) (N - 1) * tr.getWidth();
+        const float tv = apTraceTarget[(size_t) idx];
+        const float dv = apTrace[(size_t) idx];
+
+        if (tv > 0.0f)
+        {
+            if (tOpen) tPath.lineTo (x, yOf (tv));
+            else       tPath.startNewSubPath (x, yOf (tv));
+            tOpen = true;
+        }
+        else
+        {
+            tOpen = false;
+        }
+
+        if (dv > 0.0f)
+        {
+            if (dOpen) dPath.lineTo (x, yOf (dv));
+            else       dPath.startNewSubPath (x, yOf (dv));
+            dOpen = true;
+        }
+        else
+        {
+            dOpen = false;
+        }
+    }
+
+    g.setColour (juce::Colour (0xff00e5ff).withAlpha (0.7f));
+    g.strokePath (dPath, juce::PathStrokeType (1.5f));
+    g.setColour (juce::Colour (0xff69f0ae).withAlpha (0.9f));
+    g.strokePath (tPath, juce::PathStrokeType (2.0f));
+
+    g.setFont (juce::FontOptions (10.0f));
+    g.setColour (juce::Colour (0xff69f0ae));
+    g.drawText ("TARGET", (int) tr.getX() + 8, (int) tr.getY() + 4, 60, 12, juce::Justification::left);
+    g.setColour (juce::Colour (0xff00e5ff));
+    g.drawText ("DETECTED", (int) tr.getX() + 70, (int) tr.getY() + 4, 70, 12, juce::Justification::left);
+}
+
 // ======================= MONSTER =======================
 
 // The monster in a 400x500 picture. The feet stand at about y = 466.
@@ -677,6 +884,12 @@ void VocalBuddyEditor::renderMonster (juce::Graphics& g, double t, const Monster
     const juce::Colour purple (0xffa64dff), purpleDeep (0xff2a0850);
     const juce::Colour bone (0xffe2dbeb), boneDark (0xff9a92a8), boneShade (0xff5d5670);
     const juce::Colour steel (0xffa9afc2), outline (0xff06020a);
+
+    // breathing: the chest rises and falls slowly
+    const float breath = std::sin (tt * 2.0f);
+
+    // blink: his eye slits close for a moment every few seconds
+    const float blink = std::fmod (tt, 3.7f) < 0.12f ? 0.15f : 1.0f;
 
     // aura on each beat
     g.setColour (purple.withAlpha (0.06f + 0.2f * p.beat));
@@ -703,6 +916,9 @@ void VocalBuddyEditor::renderMonster (juce::Graphics& g, double t, const Monster
         g.strokePath (thigh, juce::PathStrokeType (50.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         g.strokePath (shin,  juce::PathStrokeType (40.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
+        // a rim light on the outer edge, and seam highlights
+        g.setColour (purple.withAlpha (0.35f));
+        g.drawLine (hip.x + sd * 22.0f, hip.y, knee.x + sd * 20.0f, knee.y, 2.0f);
         g.setColour (leatherHi.withAlpha (0.6f));
         g.drawLine (hip.x - sd * 8.0f, hip.y + 10.0f, knee.x - sd * 8.0f, knee.y - 10.0f, 2.0f);
         g.drawLine (knee.x - sd * 8.0f, knee.y + 8.0f, ankle.x - sd * 8.0f, ankle.y - 10.0f, 2.0f);
@@ -716,7 +932,7 @@ void VocalBuddyEditor::renderMonster (juce::Graphics& g, double t, const Monster
         g.fillRoundedRectangle (ankle.x - 27.0f, 462.0f, 56.0f, 8.0f, 3.0f);
     }
 
-    // ---- SHEATHED SWORD on his back: a scabbard running diagonally behind him, with the hilt over his right shoulder ----
+    // ---- SHEATHED SWORD on his back: a scabbard diagonal behind him, with the hilt over his right shoulder ----
     {
         const juce::Point<float> top (280.0f, 118.0f), tip (138.0f, 386.0f);
 
@@ -725,7 +941,8 @@ void VocalBuddyEditor::renderMonster (juce::Graphics& g, double t, const Monster
         scab.lineTo (tip);
         g.setColour (outline);
         g.strokePath (scab, juce::PathStrokeType (22.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        g.setColour (juce::Colour (0xff1d1530));
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff2a1d42), top.x, top.y,
+                                                 juce::Colour (0xff120a1e), tip.x, tip.y, false));
         g.strokePath (scab, juce::PathStrokeType (16.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
         // purple binding bands along the scabbard
@@ -738,8 +955,8 @@ void VocalBuddyEditor::renderMonster (juce::Graphics& g, double t, const Monster
             g.fillEllipse (bx - 11.0f, by - 3.0f, 22.0f, 6.0f);
         }
 
-        // the grip and its crossguard, pointing up and to the right
-        const float gripX = 0.468f, gripY = -0.884f;     // unit vector along the hilt
+        // the grip, the crossguard and the pommel
+        const float gripX = 0.468f, gripY = -0.884f;
         const juce::Point<float> gripEnd (top.x + gripX * 34.0f, top.y + gripY * 34.0f);
         juce::Path grip;
         grip.startNewSubPath (top);
@@ -753,11 +970,15 @@ void VocalBuddyEditor::renderMonster (juce::Graphics& g, double t, const Monster
         g.drawLine (top.x - 0.884f * 18.0f, top.y - 0.468f * 18.0f, top.x + 0.884f * 18.0f, top.y + 0.468f * 18.0f, 6.0f);
         g.setColour (outline);
         g.fillEllipse (gripEnd.x + gripX * 6.0f - 8.0f, gripEnd.y + gripY * 6.0f - 8.0f, 16.0f, 16.0f);
-        g.setColour (steel);
+        g.setGradientFill (juce::ColourGradient (juce::Colours::white, gripEnd.x, gripEnd.y, steel,
+                                                 gripEnd.x + 6.0f, gripEnd.y + 6.0f, false));
         g.fillEllipse (gripEnd.x + gripX * 6.0f - 6.0f, gripEnd.y + gripY * 6.0f - 6.0f, 12.0f, 12.0f);
     }
 
-    // ---- TORSO: leather jacket with lapels, zipper and pecs ----
+    // ---- TORSO: leather jacket with lapels, zipper and pecs. The chest breathes. ----
+    g.saveState();
+    g.addTransform (juce::AffineTransform::scale (1.0f, 1.0f + 0.008f * breath, 200.0f, 336.0f));
+
     juce::Path torso;
     torso.startNewSubPath (168.0f, 176.0f);
     torso.lineTo (232.0f, 176.0f);
@@ -773,6 +994,10 @@ void VocalBuddyEditor::renderMonster (juce::Graphics& g, double t, const Monster
     g.fillPath (torso);
     g.setColour (outline);
     g.strokePath (torso, juce::PathStrokeType (4.0f));
+
+    // a rim light along the shoulder edge
+    g.setColour (purple.withAlpha (0.4f));
+    g.drawLine (232.0f, 176.0f, 282.0f, 198.0f, 2.0f);
 
     g.setColour (leatherHi.brighter (0.25f));
     for (int side = -1; side <= 1; side += 2)
@@ -805,6 +1030,7 @@ void VocalBuddyEditor::renderMonster (juce::Graphics& g, double t, const Monster
     // chest glow pulses with BASS and the beat
     g.setColour (purple.withAlpha (0.10f + 0.40f * p.bass * (0.5f + 0.5f * p.beat)));
     g.fillEllipse (160.0f, 226.0f, 80.0f, 62.0f);
+    g.restoreState();
 
     // shoulder pads
     for (int side = -1; side <= 1; side += 2)
@@ -812,7 +1038,7 @@ void VocalBuddyEditor::renderMonster (juce::Graphics& g, double t, const Monster
         const float x = side < 0 ? 104.0f : 264.0f;
         g.setColour (outline);
         g.fillEllipse (x - 1.0f, 186.0f, 46.0f, 36.0f);
-        g.setColour (leatherHi);
+        g.setGradientFill (juce::ColourGradient (leatherHi.brighter (0.2f), x, 188.0f, leatherLo, x, 220.0f, false));
         g.fillEllipse (x + 1.0f, 188.0f, 42.0f, 32.0f);
         g.setColour (purple.withAlpha (0.5f));
         g.drawEllipse (x + 1.0f, 188.0f, 42.0f, 32.0f, 1.5f);
@@ -860,7 +1086,7 @@ void VocalBuddyEditor::renderMonster (juce::Graphics& g, double t, const Monster
         palm.addEllipse (wr.x - 12.0f, wr.y - 11.0f, 24.0f, 22.0f);
         g.setColour (outline);
         g.strokePath (palm, juce::PathStrokeType (3.0f));
-        g.setColour (bone);
+        g.setGradientFill (juce::ColourGradient (bone.brighter (0.2f), wr.x, wr.y - 10.0f, boneDark, wr.x, wr.y + 10.0f, false));
         g.fillPath (palm);
 
         for (int f = 0; f < 4; ++f)
@@ -888,14 +1114,14 @@ void VocalBuddyEditor::renderMonster (juce::Graphics& g, double t, const Monster
     g.setColour (outline);
     g.strokePath (neck, juce::PathStrokeType (2.5f));
 
-    // ---- HEAD: a hood and a sleek mask with glowing eye slits. The whole head tilts with the note and nods on the beat. ----
+    // ---- HEAD: a hood and a sleek mask with glowing eye slits. The head tilts with the note and nods on the beat. ----
     g.saveState();
     g.addTransform (juce::AffineTransform::rotation (p.tilt, 200.0f, 130.0f));
 
     // hood behind the mask
     g.setColour (outline);
     g.fillEllipse (146.0f, 62.0f, 108.0f, 118.0f);
-    g.setColour (leatherLo);
+    g.setGradientFill (juce::ColourGradient (leatherHi, 200.0f, 66.0f, leatherLo, 200.0f, 176.0f, false));
     g.fillEllipse (150.0f, 66.0f, 100.0f, 110.0f);
 
     // the mask: a smooth bone-white shell with a light falloff
@@ -907,16 +1133,18 @@ void VocalBuddyEditor::renderMonster (juce::Graphics& g, double t, const Monster
     mask.cubicTo (144.0f, 130.0f, 148.0f, 66.0f, 200.0f, 66.0f);
     mask.closeSubPath();
 
-    g.setGradientFill (juce::ColourGradient (bone.brighter (0.25f), 176.0f, 80.0f, boneShade, 224.0f, 184.0f, false));
+    g.setGradientFill (juce::ColourGradient (bone.brighter (0.3f), 176.0f, 80.0f, boneShade, 224.0f, 184.0f, false));
     g.fillPath (mask);
     g.setColour (outline);
     g.strokePath (mask, juce::PathStrokeType (3.0f));
 
-    // a centre ridge and a sheen across the forehead
+    // a centre ridge, a forehead sheen and a shadow under the brow
     g.setColour (boneShade.withAlpha (0.7f));
     g.drawLine (200.0f, 82.0f, 200.0f, 172.0f, 2.0f);
-    g.setColour (juce::Colours::white.withAlpha (0.35f));
+    g.setColour (juce::Colours::white.withAlpha (0.4f));
     g.fillEllipse (170.0f, 80.0f, 34.0f, 12.0f);
+    g.setColour (boneShade.withAlpha (0.5f));
+    g.fillEllipse (160.0f, 108.0f, 80.0f, 10.0f);
 
     // cheek vents
     g.setColour (outline);
@@ -930,7 +1158,7 @@ void VocalBuddyEditor::renderMonster (juce::Graphics& g, double t, const Monster
         }
     }
 
-    // eye slits with purple glow. TUNE locks the glow into squares.
+    // eye slits with purple glow. They blink, and TUNE locks the glow into squares.
     for (int side = -1; side <= 1; side += 2)
     {
         const float ex = 200.0f + (float) side * 22.0f, ey = 124.0f;
@@ -943,19 +1171,23 @@ void VocalBuddyEditor::renderMonster (juce::Graphics& g, double t, const Monster
             continue;
         }
 
+        const float slit = 5.0f * blink;
         g.setColour (outline);
         g.fillEllipse (ex - 18.0f, ey - 8.0f, 36.0f, 16.0f);
 
         const float wx = p.wander * 3.0f;
         g.setGradientFill (juce::ColourGradient (purple.withAlpha (0.98f), ex + wx, ey,
                                                  purpleDeep.withAlpha (0.0f), ex + wx + 20.0f, ey, true));
-        g.fillEllipse (ex - 15.0f, ey - 5.0f, 30.0f, 10.0f);
+        g.fillEllipse (ex - 15.0f, ey - slit, 30.0f, slit * 2.0f);
 
-        g.setColour (juce::Colours::white.withAlpha (0.9f));
-        if (p.lock > 0.5f)
-            g.fillRect (ex + wx - 2.0f, ey - 3.0f, 4.0f, 6.0f);
-        else
-            g.fillEllipse (ex + wx - 2.0f, ey - 2.0f, 4.0f, 4.0f);
+        if (blink > 0.5f)
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.9f));
+            if (p.lock > 0.5f)
+                g.fillRect (ex + wx - 2.0f, ey - 3.0f, 4.0f, 6.0f);
+            else
+                g.fillEllipse (ex + wx - 2.0f, ey - 2.0f, 4.0f, 4.0f);
+        }
     }
 
     g.restoreState();
