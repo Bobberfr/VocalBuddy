@@ -41,21 +41,13 @@ public:
     }
 };
 
-// Values that control how Miku is drawn each frame
-struct MikuPose
+// Current knob values, each scaled to 0..1 (Pitch is -12..12 semitones in the struct)
+struct MonsterVals
 {
-    float sx = 1.0f, sy = 1.0f;   // squash (compress / crush)
-    float scale = 1.0f;           // size (pitch: high = small, deep = big)
-    float bob = 0.0f;             // vertical bounce (pitch, speed)
-    float sway = 0.0f;            // twin-tail swing (speed)
-    float lag = 0.0f;             // tails follow the sway a little late (spring)
-    float armAng = 0.0f;          // arm wave (speed)
-    float mouth = 0.0f;           // mouth open (output)
-    float lock = 0.0f;            // 0 = wandering eyes, 1 = locked robot eyes (tune)
-    float wander = 0.0f;
-    float blush = 0.0f;
-    float shake = 0.0f;           // horizontal jitter (distort)
-    bool  xEyes = false;          // squashed too far
+    float tune = 0.0f, speed = 0.4f, pitch = 0.0f;
+    float comp = 0.3f, dist = 0.0f, crush = 0.0f, bits = 0.4f, rate = 0.4f;
+    float bass = 0.5f, treble = 0.5f, reverb = 0.0f;
+    float delay = 0.0f, echo = 0.4f, fb = 0.4f, mix = 1.0f, out = 0.5f;
 };
 
 class VocalBuddyEditor : public juce::AudioProcessorEditor,
@@ -72,7 +64,9 @@ private:
     void timerCallback() override { ++frameCount; repaint(); }
 
     float norm (int i) const;
-    void renderMiku (juce::Graphics& g, double t, const MikuPose& p);
+    void renderMonster (juce::Graphics& g, double t, float squish, const MonsterVals& v);
+    void paintMonster  (juce::Graphics& g, double t, float squish, float goo, const MonsterVals& v);
+    void drawGoo       (juce::Graphics& g, float goo);
 
     struct Knob
     {
@@ -89,10 +83,8 @@ private:
     VocalBuddyProcessor& proc;
     Knob knobs[kNum];
     juce::Rectangle<int> stage, panelL, panelR;
-    juce::Image miku;
+    juce::Image monsterImg;
     int frameCount = 0;
-    float tailLag = 0.0f;
-    float displayLevel = 0.0f;
 
     juce::ComboBox keyBox, scaleBox, presetBox;
     juce::Label keyLabel, scaleLabel;
